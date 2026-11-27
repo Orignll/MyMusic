@@ -212,10 +212,16 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
 
-        self.ffmpeg_pill = QLabel("FFmpeg")
-        self.api_pill = QLabel("Spotify API")
-        layout.addWidget(self.ffmpeg_pill)
-        layout.addWidget(self.api_pill)
+        indicator_row = QHBoxLayout()
+        indicator_row.setContentsMargins(0, 0, 6, 0)
+        indicator_row.setSpacing(6)
+        self.api_dot = QLabel()
+        self.api_dot.setFixedSize(8, 8)
+        self.api_label = QLabel("Spotify API")
+        self.api_label.setObjectName("StatusText")
+        indicator_row.addWidget(self.api_dot)
+        indicator_row.addWidget(self.api_label)
+        layout.addLayout(indicator_row)
 
         nav_frame = QFrame()
         nav_frame.setObjectName("NavSegment")
@@ -567,17 +573,20 @@ class MainWindow(QMainWindow):
 
     def _refresh_readiness_pills(self) -> None:
         ffmpeg_ok = find_ffmpeg() is not None
-        self.ffmpeg_pill.setText("FFmpeg: Ready" if ffmpeg_ok else "FFmpeg: Missing")
-        self.ffmpeg_pill.setObjectName("StatusPillOk" if ffmpeg_ok else "StatusPillWarn")
-
         cid, secret = load_spotify_credentials(config=self.config)
         api_ok = bool(cid and secret)
-        self.api_pill.setText("Spotify API: Ready" if api_ok else "Spotify API: Setup Needed")
-        self.api_pill.setObjectName("StatusPillOk" if api_ok else "StatusPillWarn")
 
-        for pill in (self.ffmpeg_pill, self.api_pill):
-            pill.style().unpolish(pill)
-            pill.style().polish(pill)
+        self.api_dot.setObjectName("StatusDotOk" if api_ok else "StatusDotWarn")
+        self.api_label.setText("Spotify API" if api_ok else "Spotify API (Setup)")
+        tooltip = (
+            f"Spotify API: {'Ready' if api_ok else 'Client ID/Secret belum diisi'}\n"
+            f"FFmpeg: {'Ready' if ffmpeg_ok else 'Tidak ditemukan'}"
+        )
+        self.api_dot.setToolTip(tooltip)
+        self.api_label.setToolTip(tooltip)
+
+        self.api_dot.style().unpolish(self.api_dot)
+        self.api_dot.style().polish(self.api_dot)
 
     def _load_settings_into_form(self) -> None:
         self.input_client_id.setText(self.config.spotify_client_id)

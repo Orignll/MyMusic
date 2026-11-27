@@ -110,24 +110,20 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         font-size: {small_font}px;
     }}
 
-    QLabel#StatusPillOk {{
-        background-color: rgba(29, 185, 84, 0.14);
-        color: #4ADE80;
-        border: 1px solid rgba(29, 185, 84, 0.28);
-        border-radius: {px(11)}px;
-        padding: {px(4)}px {px(11)}px;
-        font-size: {small_font}px;
-        font-weight: 600;
+    QLabel#StatusDotOk {{
+        background-color: #22C55E;
+        border-radius: {px(4)}px;
     }}
 
-    QLabel#StatusPillWarn {{
-        background-color: rgba(245, 158, 11, 0.14);
-        color: #FBBF24;
-        border: 1px solid rgba(245, 158, 11, 0.28);
-        border-radius: {px(11)}px;
-        padding: {px(4)}px {px(11)}px;
+    QLabel#StatusDotWarn {{
+        background-color: #F59E0B;
+        border-radius: {px(4)}px;
+    }}
+
+    QLabel#StatusText {{
+        color: #9CA3AF;
         font-size: {small_font}px;
-        font-weight: 600;
+        font-weight: 500;
     }}
 
     QFrame#NavSegment {{
