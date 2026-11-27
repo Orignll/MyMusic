@@ -211,7 +211,17 @@ class YtDlpAudioProvider:
             "no_warnings": True,
             "noplaylist": True,
             "nocheckcertificate": False,
+            "retries": 3,
+            "fragment_retries": 3,
+            "extractor_retries": 2,
         }
+        js_runtimes: dict[str, dict[str, str]] = {}
+        for rt in ("deno", "node"):
+            rt_path = shutil.which(rt)
+            if rt_path:
+                js_runtimes[rt] = {"path": rt_path}
+        if js_runtimes:
+            opts["js_runtimes"] = js_runtimes
         if self.cookies_path and Path(self.cookies_path).is_file():
             opts["cookiefile"] = self.cookies_path
         return opts
@@ -239,15 +249,36 @@ class YtDlpAudioProvider:
             raise AudioMatchError("URL hasil pencarian YouTube tidak valid.")
 
         out_tpl = str(temp_dir / "source.%(ext)s")
-        dl_opts = {
-            **self._base_opts(),
-            "format": "bestaudio/best",
-            "outtmpl": out_tpl,
-        }
-        with yt_dlp.YoutubeDL(dl_opts) as ydl:
-            ydl.download([video_url])
+        attempts = [
+            {},
+            {"extractor_args": {"youtube": {"player_client": ["android_vr", "ios", "tv"]}}},
+        ]
+        last_exc: Exception | None = None
+        for extra_opts in attempts:
+            for partial in temp_dir.glob("source.*"):
+                partial.unlink(missing_ok=True)
+            dl_opts = {
+                **self._base_opts(),
+                "format": "bestaudio/best",
+                "outtmpl": out_tpl,
+                **extra_opts,
+            }
+            try:
+                with yt_dlp.YoutubeDL(dl_opts) as ydl:
+                    ydl.download([video_url])
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
 
-        downloaded = [p for p in temp_dir.glob("source.*") if p.is_file()]
+        if last_exc is not None:
+            raise last_exc
+
+        downloaded = [
+            p
+            for p in temp_dir.glob("source.*")
+            if p.is_file() and not p.name.endswith((".part", ".ytdl"))
+        ]
         if not downloaded:
             raise AudioDownloadError("File audio sumber tidak ditemukan setelah unduhan yt-dlp.")
         return downloaded[0]

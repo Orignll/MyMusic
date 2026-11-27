@@ -219,3 +219,12 @@ def test_download_manager_enriches_per_track_cover_and_album(tmp_path: Path) -> 
     tags = ID3(str(out_mp3))
     assert str(tags["TALB"]) == "Real Album Name"
     assert str(tags["TDRC"]) == "2025"
+
+
+def test_ytdlp_provider_base_opts_detects_js_runtime(monkeypatch) -> None:
+    from mymusic.audio_engine import YtDlpAudioProvider
+
+    monkeypatch.setattr("shutil.which", lambda name: "C:/node.exe" if name == "node" else None)
+    opts = YtDlpAudioProvider()._base_opts()
+    assert opts["js_runtimes"] == {"node": {"path": "C:/node.exe"}}
+    assert opts["retries"] == 3

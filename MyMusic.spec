@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 project_root = Path(SPECPATH)
 binaries = []
@@ -21,10 +21,15 @@ if assets_dir.is_dir():
 
 icon_path = assets_dir / "app.ico"
 
+ejs_datas, ejs_binaries, ejs_hidden = collect_all("yt_dlp_ejs")
+datas.extend(ejs_datas)
+binaries.extend(ejs_binaries)
+
 hiddenimports = [
     *collect_submodules("mutagen"),
     *collect_submodules("spotipy"),
     *collect_submodules("yt_dlp"),
+    *ejs_hidden,
 ]
 
 a = Analysis(
