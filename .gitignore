@@ -11,6 +11,8 @@ env/
 # Secrets & local config
 .env
 .env.local
+.cache
+.cache-*
 config.local.json
 cookies*.txt
 

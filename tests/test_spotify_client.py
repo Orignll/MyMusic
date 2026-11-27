@@ -243,3 +243,58 @@ def test_spotify_404_raises_fetch_error() -> None:
     client = SpotifyMetadataClient(sp_client=fake)
     with pytest.raises(SpotifyFetchError, match="404"):
         client.fetch("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+
+
+def test_playlist_falls_back_to_embed_when_api_omits_tracks_and_401() -> None:
+    import json
+
+    class _RestrictedPlaylistSpotipy(FakeSpotipy):
+        def playlist(self, playlist_id: str) -> dict:
+            return {
+                "id": playlist_id,
+                "name": "MIT lv",
+                "owner": {"display_name": "Orignll"},
+                "images": [{"url": "https://mosaic.scdn.co/640/cover", "width": 640, "height": 640}],
+            }
+
+        def playlist_items(self, playlist_id: str, limit: int = 100) -> dict:
+            raise SpotifyException(http_status=401, code=-1, msg="Valid user authentication required")
+
+    embed_payload = {
+        "props": {
+            "pageProps": {
+                "state": {
+                    "data": {
+                        "entity": {
+                            "name": "MIT lv",
+                            "subtitle": "Orignll",
+                            "coverArt": {"sources": [{"url": "https://mosaic/640", "width": 640, "height": 640}]},
+                            "trackList": [
+                                {
+                                    "uri": "spotify:track:3adTKXlKNUwwEZswm4lxGz",
+                                    "title": "Porcelain - live",
+                                    "subtitle": "Men I Trust",
+                                    "duration": 213529,
+                                    "entityType": "track",
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        }
+    }
+    html = f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(embed_payload)}</script></html>'
+
+    client = SpotifyMetadataClient(
+        sp_client=_RestrictedPlaylistSpotipy(),
+        http_get=lambda _url, _hdr: (200, html),
+    )
+    col = client.fetch("https://open.spotify.com/playlist/7EXNXlsq3sK3fAr66mLcx3")
+    assert col.name == "MIT lv"
+    assert col.owner_or_artist == "Orignll"
+    assert col.cover_url == "https://mosaic.scdn.co/640/cover"
+    assert len(col.tracks) == 1
+    assert col.tracks[0].title == "Porcelain - live"
+    assert col.tracks[0].artists == ["Men I Trust"]
+    assert col.tracks[0].spotify_id == "3adTKXlKNUwwEZswm4lxGz"

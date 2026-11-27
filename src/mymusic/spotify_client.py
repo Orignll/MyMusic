@@ -1,11 +1,13 @@
-"""Spotify URL/URI parser and Spotify Web API metadata client."""
+"""Spotify URL/URI parser and Spotify Web API + Embed fallback metadata client."""
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
+import requests
 import spotipy
 from spotipy.exceptions import SpotifyException
 from spotipy.oauth2 import SpotifyClientCredentials
@@ -15,6 +17,7 @@ from mymusic.models import CollectionMetadata, ResourceKind, SpotifyResource, Tr
 
 _SUPPORTED_KINDS: tuple[ResourceKind, ...] = ("track", "album", "playlist")
 _SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
+_NEXT_DATA_MARKER = '<script id="__NEXT_DATA__" type="application/json">'
 
 
 class SpotifyUrlError(ValueError):
@@ -63,7 +66,6 @@ def parse_spotify_url(raw_input: str) -> SpotifyResource:
 
 def _parse_spotify_uri(uri: str) -> SpotifyResource:
     parts = [p for p in uri.split(":") if p]
-    # Standard: spotify:playlist:<id>, Legacy: spotify:user:<user>:playlist:<id>
     if len(parts) == 3:
         _, kind_raw, spotify_id = parts
     elif len(parts) == 5 and parts[1].lower() == "user":
@@ -90,10 +92,10 @@ def _build_resource(kind_raw: str, spotify_id: str, source_url: str) -> SpotifyR
 def _pick_cover_url(images: list[dict[str, Any]] | None) -> str | None:
     if not images:
         return None
-    # Spotify normally returns largest first; sort defensively when dimensions exist.
     sorted_imgs = sorted(
         (img for img in images if isinstance(img, dict) and img.get("url")),
-        key=lambda img: (img.get("width") or 0) * (img.get("height") or 0),
+        key=lambda img: (img.get("width") or img.get("maxWidth") or 0)
+        * (img.get("height") or img.get("maxHeight") or 0),
         reverse=True,
     )
     return sorted_imgs[0]["url"] if sorted_imgs else None
@@ -151,8 +153,25 @@ def _normalize_track(
     )
 
 
+def _default_http_get(url: str, headers: dict[str, str] | None = None) -> tuple[int, str]:
+    resp = requests.get(url, headers=headers or {}, timeout=15)
+    return resp.status_code, resp.text
+
+
+def _extract_embed_state(html: str) -> dict[str, Any]:
+    idx = html.find(_NEXT_DATA_MARKER)
+    if idx < 0:
+        raise SpotifyFetchError("Halaman embed Spotify tidak berisi data __NEXT_DATA__.")
+    start = idx + len(_NEXT_DATA_MARKER)
+    end = html.find("</script>", start)
+    if end < 0:
+        raise SpotifyFetchError("Format JSON halaman embed Spotify tidak valid.")
+    data = json.loads(html[start:end])
+    return data["props"]["pageProps"]["state"]
+
+
 class SpotifyMetadataClient:
-    """Fetch normalized playlist, album, and track metadata via Spotify Web API."""
+    """Fetch normalized playlist, album, and track metadata via Spotify Web API + Embed fallback."""
 
     def __init__(
         self,
@@ -160,7 +179,9 @@ class SpotifyMetadataClient:
         client_secret: str | None = None,
         *,
         sp_client: Any = None,
+        http_get: Callable[[str, dict[str, str] | None], tuple[int, str]] = _default_http_get,
     ) -> None:
+        self._http_get = http_get
         if sp_client is not None:
             self._sp = sp_client
             return
@@ -238,16 +259,25 @@ class SpotifyMetadataClient:
         playlist = self._sp.playlist(playlist_id)
         owner = (playlist.get("owner") or {}).get("display_name") or "Spotify"
         cover_url = _pick_cover_url(playlist.get("images"))
-        first_page = playlist.get("tracks") or self._sp.playlist_items(playlist_id, limit=100)
-        raw_entries = self._collect_pages(first_page)
 
+        tracks_page = playlist.get("tracks")
+        if not isinstance(tracks_page, dict):
+            try:
+                tracks_page = self._sp.playlist_items(playlist_id, limit=100)
+            except SpotifyException as exc:
+                if getattr(exc, "http_status", None) in (401, 403):
+                    # Spotify's 2026 Client Credentials flow restricts /playlists/{id}/items;
+                    # fall back seamlessly to the public Spotify embed payload.
+                    return self._fetch_playlist_from_embed(playlist_id, fallback_playlist=playlist)
+                raise
+
+        raw_entries = self._collect_pages(tracks_page)
         valid_raw_tracks: list[dict[str, Any]] = []
         for entry in raw_entries:
             if not isinstance(entry, dict):
                 continue
             track_obj = entry.get("track")
             if isinstance(track_obj, dict) and track_obj.get("name"):
-                # Skip podcast episodes if present inside mixed playlists.
                 if track_obj.get("type", "track") == "track":
                     valid_raw_tracks.append(track_obj)
 
@@ -267,6 +297,68 @@ class SpotifyMetadataClient:
             spotify_id=playlist_id,
             name=str(playlist.get("name") or "Unknown Playlist").strip(),
             owner_or_artist=str(owner).strip(),
+            cover_url=cover_url,
+            tracks=tracks,
+        )
+
+    def _fetch_playlist_from_embed(
+        self,
+        playlist_id: str,
+        *,
+        fallback_playlist: dict[str, Any] | None = None,
+    ) -> CollectionMetadata:
+        status, html = self._http_get(f"https://open.spotify.com/embed/playlist/{playlist_id}", None)
+        if status == 404:
+            raise SpotifyFetchError("Playlist tidak ditemukan atau bersifat privat (404).")
+        if status >= 400:
+            raise SpotifyFetchError(f"Gagal membaca embed playlist Spotify (HTTP {status}).")
+
+        state = _extract_embed_state(html)
+        entity = state.get("data", {}).get("entity") or {}
+        if not entity:
+            raise SpotifyFetchError("Playlist tidak tersedia atau bersifat privat.")
+
+        api_name = (fallback_playlist or {}).get("name")
+        api_owner = ((fallback_playlist or {}).get("owner") or {}).get("display_name")
+        api_cover = _pick_cover_url((fallback_playlist or {}).get("images"))
+
+        name = str(api_name or entity.get("name") or entity.get("title") or "Unknown Playlist").strip()
+        owner = str(api_owner or entity.get("subtitle") or "Spotify").strip()
+        cover_url = api_cover or _pick_cover_url((entity.get("coverArt") or {}).get("sources"))
+
+        raw_track_list = [
+            item
+            for item in (entity.get("trackList") or [])
+            if isinstance(item, dict) and item.get("title") and item.get("entityType", "track") == "track"
+        ]
+        total = len(raw_track_list)
+        tracks: list[TrackMetadata] = []
+        for idx, item in enumerate(raw_track_list, start=1):
+            uri = str(item.get("uri") or "")
+            track_id = uri.split(":")[-1] if ":" in uri else ""
+            artists_raw = str(item.get("subtitle") or "").strip()
+            artists = [a.strip() for a in artists_raw.split(",") if a.strip()] or ["Unknown Artist"]
+            tracks.append(
+                TrackMetadata(
+                    spotify_id=track_id,
+                    title=str(item["title"]).strip(),
+                    artists=artists,
+                    album=name,
+                    album_artists=[owner],
+                    release_year="",
+                    track_number=idx,
+                    total_tracks=total,
+                    disc_number=1,
+                    duration_ms=int(item.get("duration") or 0),
+                    cover_url=cover_url,
+                )
+            )
+
+        return CollectionMetadata(
+            kind="playlist",
+            spotify_id=playlist_id,
+            name=name,
+            owner_or_artist=owner,
             cover_url=cover_url,
             tracks=tracks,
         )
