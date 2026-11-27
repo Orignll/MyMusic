@@ -1,4 +1,4 @@
-"""Background worker thread for fetching Spotify metadata and running downloads."""
+"""Background worker threads for Spotify preview and parallel track downloads."""
 
 from __future__ import annotations
 
@@ -12,12 +12,66 @@ from mymusic.audio_engine import DownloadManager, DownloadSummary, TrackResult
 from mymusic.config import AppConfig, load_spotify_credentials
 from mymusic.models import CollectionMetadata
 from mymusic.spotify_client import SpotifyMetadataClient
+from mymusic.tagger import download_cover_bytes
+
+
+def _build_spotify_client(
+    config: AppConfig,
+    client_factory: Callable[[AppConfig], SpotifyMetadataClient] | None,
+) -> SpotifyMetadataClient:
+    if client_factory is not None:
+        return client_factory(config)
+    cid, secret = load_spotify_credentials(config=config)
+    return SpotifyMetadataClient(client_id=cid, client_secret=secret)
+
+
+def _fetch_collection_cover(
+    collection: CollectionMetadata,
+    cover_fetcher: Callable[[str | None], bytes | None],
+) -> bytes | None:
+    cover_url = collection.cover_url
+    if not cover_url:
+        for track in collection.tracks:
+            if track.cover_url:
+                cover_url = track.cover_url
+                break
+    return cover_fetcher(cover_url)
+
+
+class PreviewWorker(QThread):
+    """Fetch Spotify collection metadata and cover artwork without downloading audio."""
+
+    preview_loaded = pyqtSignal(object, object)  # (CollectionMetadata, bytes | None)
+    failed_error = pyqtSignal(str)
+
+    def __init__(
+        self,
+        url_or_uri: str,
+        config: AppConfig,
+        *,
+        client_factory: Callable[[AppConfig], SpotifyMetadataClient] | None = None,
+        cover_fetcher: Callable[[str | None], bytes | None] = download_cover_bytes,
+    ) -> None:
+        super().__init__()
+        self.url_or_uri = url_or_uri
+        self.config = config
+        self._client_factory = client_factory
+        self._cover_fetcher = cover_fetcher
+
+    def run(self) -> None:
+        try:
+            sp_client = _build_spotify_client(self.config, self._client_factory)
+            collection = sp_client.fetch(self.url_or_uri)
+            cover_bytes = _fetch_collection_cover(collection, self._cover_fetcher)
+            self.preview_loaded.emit(collection, cover_bytes)
+        except Exception as exc:
+            self.failed_error.emit(str(exc))
 
 
 class DownloadWorker(QThread):
     """Execute metadata fetch and parallel track downloads off the UI thread."""
 
-    collection_loaded = pyqtSignal(object)
+    collection_loaded = pyqtSignal(object, object)  # (CollectionMetadata, bytes | None)
     track_updated = pyqtSignal(object)
     log_message = pyqtSignal(str)
     finished_summary = pyqtSignal(object)
@@ -28,15 +82,21 @@ class DownloadWorker(QThread):
         url_or_uri: str,
         config: AppConfig,
         *,
+        preloaded_collection: CollectionMetadata | None = None,
+        preloaded_cover: bytes | None = None,
         client_factory: Callable[[AppConfig], SpotifyMetadataClient] | None = None,
         manager_factory: Callable[[AppConfig], DownloadManager] | None = None,
+        cover_fetcher: Callable[[str | None], bytes | None] = download_cover_bytes,
     ) -> None:
         super().__init__()
         self.url_or_uri = url_or_uri
         self.config = config
         self.cancel_event = threading.Event()
+        self._preloaded_collection = preloaded_collection
+        self._preloaded_cover = preloaded_cover
         self._client_factory = client_factory
         self._manager_factory = manager_factory
+        self._cover_fetcher = cover_fetcher
 
     def request_stop(self) -> None:
         """Signal the download manager to stop cooperatively."""
@@ -45,18 +105,20 @@ class DownloadWorker(QThread):
 
     def run(self) -> None:
         try:
-            self.log_message.emit(f"Mengambil metadata: {self.url_or_uri}")
-            if self._client_factory is not None:
-                sp_client = self._client_factory(self.config)
+            if self._preloaded_collection is not None:
+                collection = self._preloaded_collection
+                cover_bytes = self._preloaded_cover
+                self.log_message.emit(f"Memulai unduhan dari preview: '{collection.name}'")
             else:
-                cid, secret = load_spotify_credentials(config=self.config)
-                sp_client = SpotifyMetadataClient(client_id=cid, client_secret=secret)
+                self.log_message.emit(f"Mengambil metadata: {self.url_or_uri}")
+                sp_client = _build_spotify_client(self.config, self._client_factory)
+                collection = sp_client.fetch(self.url_or_uri)
+                cover_bytes = _fetch_collection_cover(collection, self._cover_fetcher)
+                self.log_message.emit(
+                    f"Ditemukan {len(collection.tracks)} lagu dari '{collection.name}' ({collection.kind})."
+                )
 
-            collection: CollectionMetadata = sp_client.fetch(self.url_or_uri)
-            self.collection_loaded.emit(collection)
-            self.log_message.emit(
-                f"Ditemukan {len(collection.tracks)} lagu dari '{collection.name}' ({collection.kind})."
-            )
+            self.collection_loaded.emit(collection, cover_bytes)
 
             if self.cancel_event.is_set():
                 self.finished_summary.emit(

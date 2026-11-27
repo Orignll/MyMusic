@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import sys
 from collections import deque
@@ -26,7 +27,6 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -42,7 +42,6 @@ from mymusic.audio_engine import DownloadManager, DownloadSummary, TrackResult, 
 from mymusic.config import (
     AppConfig,
     SUPPORTED_BITRATES,
-    SUPPORTED_FORMATS,
     SUPPORTED_SAMPLE_RATES,
     default_config_path,
     find_asset,
@@ -52,12 +51,15 @@ from mymusic.config import (
     save_config,
 )
 from mymusic.gui.styles import build_stylesheet
-from mymusic.gui.worker import DownloadWorker
+from mymusic.gui.widgets import CollectionPreviewCard, StatusPillDelegate
+from mymusic.gui.worker import DownloadWorker, PreviewWorker
 from mymusic.models import CollectionMetadata, TrackMetadata
 from mymusic.naming import build_track_filename
 from mymusic.spotify_client import SpotifyMetadataClient
+from mymusic.tagger import download_cover_bytes
 
-_STATUS_META: dict[TrackStatus, tuple[str, str]] = {
+_STATUS_META: dict[str, tuple[str, str]] = {
+    "ready": ("Ready", "#A1A1AA"),
     "queued": ("Queued", "#A1A1AA"),
     "downloading": ("Downloading", "#38BDF8"),
     "converting": ("Converting", "#FBBF24"),
@@ -91,6 +93,20 @@ def _format_duration(duration_ms: int) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
+def _enable_windows_dark_titlebar(window: QMainWindow) -> None:
+    """Apply native Windows 10/11 dark mode title bar when supported."""
+    if sys.platform != "win32":
+        return
+    try:
+        hwnd = int(window.winId())
+        dwmapi = ctypes.windll.dwmapi
+        value = ctypes.c_int(1)
+        # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win 10 20H1+ / Win 11)
+        dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        pass
+
+
 def _setup_file_logger(log_dir: Path) -> logging.Logger:
     log_dir.mkdir(parents=True, exist_ok=True)
     logger = logging.getLogger("mymusic.gui")
@@ -103,7 +119,7 @@ def _setup_file_logger(log_dir: Path) -> logging.Logger:
 
 
 class MainWindow(QMainWindow):
-    """Primary desktop window with Downloader and Settings views."""
+    """Primary desktop window with Preview, Downloader, and Settings views."""
 
     def __init__(
         self,
@@ -111,16 +127,22 @@ class MainWindow(QMainWindow):
         config_path: Path | None = None,
         client_factory: Callable[[AppConfig], SpotifyMetadataClient] | None = None,
         manager_factory: Callable[[AppConfig], DownloadManager] | None = None,
+        cover_fetcher: Callable[[str | None], bytes | None] = download_cover_bytes,
     ) -> None:
         super().__init__()
         self.config_path = config_path or default_config_path()
         self.config = load_config(self.config_path)
         self._client_factory = client_factory
         self._manager_factory = manager_factory
+        self._cover_fetcher = cover_fetcher
         self._logger = _setup_file_logger(self.config_path.parent)
 
         self.url_queue: deque[str] = deque()
         self.worker: DownloadWorker | None = None
+        self.preview_worker: PreviewWorker | None = None
+        self.previewed_url: str = ""
+        self.previewed_collection: CollectionMetadata | None = None
+        self.previewed_cover: bytes | None = None
         self.current_collection: CollectionMetadata | None = None
         self.last_output_dir: Path = Path(self.config.output_dir)
         self._track_states: dict[int, TrackStatus] = {}
@@ -133,12 +155,13 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._load_settings_into_form()
         self._refresh_readiness_pills()
+        _enable_windows_dark_titlebar(self)
 
     def _apply_window_size_and_style(self) -> None:
         scale = self.config.ui_scale_percent / 100.0
         self.setStyleSheet(build_stylesheet(self.config.ui_scale_percent))
-        self.resize(round(920 * min(scale, 1.35)), round(650 * min(scale, 1.35)))
-        self.setMinimumSize(760, 540)
+        self.resize(round(940 * min(scale, 1.35)), round(690 * min(scale, 1.35)))
+        self.setMinimumSize(780, 580)
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -161,7 +184,7 @@ class MainWindow(QMainWindow):
         header = QFrame()
         header.setObjectName("HeaderBar")
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(20, 12, 20, 12)
+        layout.setContentsMargins(22, 12, 22, 12)
         layout.setSpacing(12)
 
         logo_png = find_asset("app.png")
@@ -178,7 +201,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(logo_label)
 
         title_col = QVBoxLayout()
-        title_col.setSpacing(2)
+        title_col.setSpacing(1)
         title = QLabel("MyMusic")
         title.setObjectName("AppTitle")
         subtitle = QLabel(f"Spotify Downloader & Audio Converter · v{__version__}")
@@ -207,11 +230,13 @@ class MainWindow(QMainWindow):
         self.btn_nav_downloader.setObjectName("NavButton")
         self.btn_nav_downloader.setCheckable(True)
         self.btn_nav_downloader.setChecked(True)
+        self.btn_nav_downloader.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_downloader.clicked.connect(lambda: self.stack.setCurrentIndex(0))
 
         self.btn_nav_settings = QPushButton("Settings")
         self.btn_nav_settings.setObjectName("NavButton")
         self.btn_nav_settings.setCheckable(True)
+        self.btn_nav_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nav_settings.clicked.connect(lambda: self.stack.setCurrentIndex(1))
 
         self.nav_group.addButton(self.btn_nav_downloader)
@@ -225,20 +250,20 @@ class MainWindow(QMainWindow):
     def _build_downloader_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(22, 16, 22, 16)
+        layout.setSpacing(14)
 
         # Input Card
         input_card = QFrame()
         input_card.setObjectName("Card")
         input_layout = QVBoxLayout(input_card)
         input_layout.setContentsMargins(16, 14, 16, 14)
-        input_layout.setSpacing(8)
+        input_layout.setSpacing(10)
 
         lbl_row = QHBoxLayout()
         lbl_title = QLabel("Spotify Link or URI")
         lbl_title.setObjectName("SectionTitle")
-        lbl_hint = QLabel("Playlist, album, or track · paste multiple URLs to queue")
+        lbl_hint = QLabel("Press Enter or click Preview first · or Download directly")
         lbl_hint.setObjectName("Muted")
         lbl_row.addWidget(lbl_title)
         lbl_row.addStretch(1)
@@ -249,21 +274,29 @@ class MainWindow(QMainWindow):
         entry_row.setSpacing(8)
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("https://open.spotify.com/playlist/... or spotify:track:...")
-        self.url_input.returnPressed.connect(self.enqueue_from_input)
+        self.url_input.returnPressed.connect(self._on_enter_pressed)
+
+        self.btn_preview = QPushButton("Preview")
+        self.btn_preview.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_preview.clicked.connect(self.preview_from_input)
 
         self.btn_download = QPushButton("Download")
         self.btn_download.setObjectName("PrimaryButton")
+        self.btn_download.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download.clicked.connect(self.enqueue_from_input)
 
         self.btn_stop = QPushButton("Stop")
         self.btn_stop.setObjectName("DangerButton")
         self.btn_stop.setEnabled(False)
+        self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_stop.clicked.connect(self.stop_downloads)
 
         self.btn_open_folder = QPushButton("Open Folder")
+        self.btn_open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_folder.clicked.connect(self.open_output_folder)
 
         entry_row.addWidget(self.url_input, stretch=1)
+        entry_row.addWidget(self.btn_preview)
         entry_row.addWidget(self.btn_download)
         entry_row.addWidget(self.btn_stop)
         entry_row.addWidget(self.btn_open_folder)
@@ -273,7 +306,7 @@ class MainWindow(QMainWindow):
         self.queue_bar = QFrame()
         self.queue_bar.setObjectName("SubCard")
         queue_layout = QHBoxLayout(self.queue_bar)
-        queue_layout.setContentsMargins(10, 6, 10, 6)
+        queue_layout.setContentsMargins(12, 6, 12, 6)
         self.queue_label = QLabel("")
         self.queue_label.setObjectName("Muted")
         self.btn_clear_queue = QPushButton("Clear Queue")
@@ -285,36 +318,15 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(input_card)
 
-        # Active Collection & Progress Card
-        status_card = QFrame()
-        status_card.setObjectName("Card")
-        status_layout = QVBoxLayout(status_card)
-        status_layout.setContentsMargins(16, 12, 16, 12)
-        status_layout.setSpacing(8)
-
-        meta_row = QHBoxLayout()
-        meta_col = QVBoxLayout()
-        meta_col.setSpacing(2)
-        self.collection_title_label = QLabel("Ready to download")
-        self.collection_title_label.setObjectName("SectionTitle")
-        self.collection_meta_label = QLabel("Paste a Spotify link above to fetch tracks.")
-        self.collection_meta_label.setObjectName("Muted")
-        meta_col.addWidget(self.collection_title_label)
-        meta_col.addWidget(self.collection_meta_label)
-        meta_row.addLayout(meta_col, stretch=1)
-
-        self.counters_label = QLabel("0 / 0 tracks")
-        self.counters_label.setObjectName("Muted")
-        meta_row.addWidget(self.counters_label)
-        status_layout.addLayout(meta_row)
-
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setTextVisible(False)
-        status_layout.addWidget(self.progress_bar)
-
-        layout.addWidget(status_card)
+        # Spotify-inspired Adaptive Preview & Progress Card
+        self.preview_card = CollectionPreviewCard()
+        self.preview_card.download_clicked.connect(self.start_previewed_download)
+        # Expose convenience aliases for compatibility and clarity
+        self.collection_title_label = self.preview_card.title_label
+        self.collection_meta_label = self.preview_card.subtitle_label
+        self.counters_label = self.preview_card.counters_label
+        self.progress_bar = self.preview_card.progress_bar
+        layout.addWidget(self.preview_card)
 
         # Track Table
         self.track_table = QTableWidget(0, 5)
@@ -325,7 +337,9 @@ class MainWindow(QMainWindow):
         self.track_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.track_table.setAlternatingRowColors(True)
         self.track_table.setShowGrid(False)
-        self.track_table.verticalHeader().setDefaultSectionSize(34)
+        self.track_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.track_table.verticalHeader().setDefaultSectionSize(38)
+        self.track_table.setItemDelegateForColumn(4, StatusPillDelegate(self.track_table))
 
         header = self.track_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -334,8 +348,8 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.track_table.setColumnWidth(0, 48)
-        self.track_table.setColumnWidth(3, 82)
-        self.track_table.setColumnWidth(4, 120)
+        self.track_table.setColumnWidth(3, 96)
+        self.track_table.setColumnWidth(4, 136)
 
         layout.addWidget(self.track_table, stretch=1)
 
@@ -345,6 +359,7 @@ class MainWindow(QMainWindow):
         self.footer_status_label.setObjectName("Muted")
         self.btn_toggle_log = QPushButton("Show Log")
         self.btn_toggle_log.setCheckable(True)
+        self.btn_toggle_log.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_log.toggled.connect(self._toggle_log_drawer)
         footer_row.addWidget(self.footer_status_label, stretch=1)
         footer_row.addWidget(self.btn_toggle_log)
@@ -365,7 +380,7 @@ class MainWindow(QMainWindow):
 
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(22, 16, 22, 16)
         layout.setSpacing(14)
 
         # Card 1: Spotify Web API
@@ -560,7 +575,6 @@ class MainWindow(QMainWindow):
         self.api_pill.setText("Spotify API: Ready" if api_ok else "Spotify API: Setup Needed")
         self.api_pill.setObjectName("StatusPillOk" if api_ok else "StatusPillWarn")
 
-        # Re-polish labels after dynamic objectName change.
         for pill in (self.ffmpeg_pill, self.api_pill):
             pill.style().unpolish(pill)
             pill.style().polish(pill)
@@ -675,13 +689,102 @@ class MainWindow(QMainWindow):
         self.settings_saved_label.setText("Settings saved")
         self._append_log("Pengaturan disimpan.")
 
-    def enqueue_from_input(self) -> None:
-        """Parse one or more pasted lines/URLs and start or append to queue."""
+    def _on_enter_pressed(self) -> None:
+        if self.worker is not None and self.worker.isRunning():
+            self.enqueue_from_input()
+        else:
+            self.preview_from_input()
+
+    def preview_from_input(self) -> None:
+        """Fetch and display Spotify metadata & cover preview without downloading audio."""
         raw = self.url_input.text().strip()
         if not raw:
             return
+        first_url = raw.split()[0].strip()
+        if self.preview_worker is not None and self.preview_worker.isRunning():
+            return
+
+        self.btn_preview.setEnabled(False)
+        self.track_table.setRowCount(0)
+        self._track_states.clear()
+        self.preview_card.set_loading_state("Fetching Spotify preview...", first_url)
+        self.footer_status_label.setText("Loading preview...")
+
+        self.preview_worker = PreviewWorker(
+            first_url,
+            self.config,
+            client_factory=self._client_factory,
+            cover_fetcher=self._cover_fetcher,
+        )
+        self.preview_worker.preview_loaded.connect(
+            lambda col, cov: self._on_preview_loaded(first_url, col, cov)
+        )
+        self.preview_worker.failed_error.connect(self._on_preview_failed)
+        self.preview_worker.start()
+
+    def _on_preview_loaded(
+        self,
+        source_url: str,
+        collection: CollectionMetadata,
+        cover_bytes: bytes | None,
+    ) -> None:
+        self.btn_preview.setEnabled(True)
+        self.previewed_url = source_url
+        self.previewed_collection = collection
+        self.previewed_cover = cover_bytes
+        self.current_collection = collection
+
+        self.preview_card.set_collection(collection, cover_bytes, self.config, is_preview=True)
+        self._populate_track_table(collection, initial_status="ready")
+        self.counters_label.setText(f"0 / {len(collection.tracks)}")
+        self.progress_bar.setValue(0)
+        self.footer_status_label.setText(
+            f"Preview ready: '{collection.name}' ({len(collection.tracks)} tracks). Click Download to start."
+        )
+        self._append_log(f"Preview '{collection.name}': {len(collection.tracks)} lagu siap diunduh.")
+
+    def _on_preview_failed(self, message: str) -> None:
+        self.btn_preview.setEnabled(True)
+        self.previewed_collection = None
+        self.previewed_url = ""
+        self.preview_card.set_error_state(message)
+        self.footer_status_label.setText(f"Preview error: {message}")
+        QMessageBox.warning(self, "MyMusic Preview", message)
+
+    def start_previewed_download(self) -> None:
+        """Start downloading the currently previewed collection immediately."""
+        if self.previewed_collection is None:
+            return
+        if self.worker is not None and self.worker.isRunning():
+            return
+        self._launch_download_worker(
+            self.previewed_url or self.url_input.text().strip(),
+            preloaded_collection=self.previewed_collection,
+            preloaded_cover=self.previewed_cover,
+        )
+        self.url_input.clear()
+
+    def enqueue_from_input(self) -> None:
+        """Parse one or more pasted URLs and start or append to queue."""
+        raw = self.url_input.text().strip()
+        if not raw:
+            if self.previewed_collection is not None and (
+                self.worker is None or not self.worker.isRunning()
+            ):
+                self.start_previewed_download()
+            return
 
         urls = [token.strip() for token in raw.split() if token.strip()]
+        if (
+            len(urls) == 1
+            and self.previewed_collection is not None
+            and urls[0] == self.previewed_url
+            and (self.worker is None or not self.worker.isRunning())
+        ):
+            self.url_input.clear()
+            self.start_previewed_download()
+            return
+
         for u in urls:
             self.url_queue.append(u)
         self.url_input.clear()
@@ -709,24 +812,37 @@ class MainWindow(QMainWindow):
         if not self.url_queue:
             self._set_busy_state(False)
             return
-
         next_url = self.url_queue.popleft()
         self._update_queue_bar()
-        self._set_busy_state(True)
+        self._launch_download_worker(next_url)
 
-        self.track_table.setRowCount(0)
-        self._track_states.clear()
-        self.progress_bar.setValue(0)
-        self.collection_title_label.setText("Fetching Spotify metadata...")
-        self.collection_meta_label.setText(next_url)
-        self.counters_label.setText("Loading...")
-        self.footer_status_label.setText("Connecting to Spotify...")
+    def _launch_download_worker(
+        self,
+        target_url: str,
+        *,
+        preloaded_collection: CollectionMetadata | None = None,
+        preloaded_cover: bytes | None = None,
+    ) -> None:
+        self._set_busy_state(True)
+        if preloaded_collection is None:
+            self.track_table.setRowCount(0)
+            self._track_states.clear()
+            self.preview_card.set_loading_state("Fetching Spotify metadata...", target_url)
+            self.footer_status_label.setText("Connecting to Spotify...")
+        else:
+            self.preview_card.set_collection(
+                preloaded_collection, preloaded_cover, self.config, is_preview=False
+            )
+            self.footer_status_label.setText(f"Starting download for '{preloaded_collection.name}'...")
 
         self.worker = DownloadWorker(
-            next_url,
+            target_url,
             self.config,
+            preloaded_collection=preloaded_collection,
+            preloaded_cover=preloaded_cover,
             client_factory=self._client_factory,
             manager_factory=self._manager_factory,
+            cover_fetcher=self._cover_fetcher,
         )
         self.worker.collection_loaded.connect(self._on_collection_loaded)
         self.worker.track_updated.connect(self._on_track_updated)
@@ -737,6 +853,7 @@ class MainWindow(QMainWindow):
 
     def _set_busy_state(self, busy: bool) -> None:
         self.btn_stop.setEnabled(busy)
+        self.btn_preview.setEnabled(not busy)
         self.btn_download.setText("Add to Queue" if busy else "Download")
 
     def stop_downloads(self) -> None:
@@ -748,27 +865,21 @@ class MainWindow(QMainWindow):
             self.footer_status_label.setText("Stopping...")
             self.worker.request_stop()
 
-    def _on_collection_loaded(self, collection: CollectionMetadata) -> None:
-        self.current_collection = collection
+    def _populate_track_table(self, collection: CollectionMetadata, *, initial_status: str) -> None:
         total = len(collection.tracks)
-        self.collection_title_label.setText(collection.name)
-        fmt_info = f"{self.config.audio_format.upper()}"
-        if self.config.audio_format not in ("flac", "wav"):
-            fmt_info += f" · {self.config.bitrate_kbps} kbps"
-        self.collection_meta_label.setText(
-            f"{collection.kind.capitalize()} by {collection.owner_or_artist} · {total} tracks · {fmt_info}"
-        )
-
         self.track_table.setRowCount(total)
         self._track_states = {i: "queued" for i in range(total)}
         for idx, track in enumerate(collection.tracks):
             num_item = QTableWidgetItem(str(track.track_number))
             num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            num_item.setForeground(QColor("#9CA3AF"))
             title_item = QTableWidgetItem(track.title)
             artist_item = QTableWidgetItem(track.artists_text)
+            artist_item.setForeground(QColor("#A1A1AA"))
             dur_item = QTableWidgetItem(_format_duration(track.duration_ms))
             dur_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            status_item = self._make_status_item("queued")
+            dur_item.setForeground(QColor("#9CA3AF"))
+            status_item = self._make_status_item(initial_status)
 
             self.track_table.setItem(idx, 0, num_item)
             self.track_table.setItem(idx, 1, title_item)
@@ -776,6 +887,11 @@ class MainWindow(QMainWindow):
             self.track_table.setItem(idx, 3, dur_item)
             self.track_table.setItem(idx, 4, status_item)
 
+    def _on_collection_loaded(self, collection: CollectionMetadata, cover_bytes: bytes | None) -> None:
+        self.current_collection = collection
+        total = len(collection.tracks)
+        self.preview_card.set_collection(collection, cover_bytes, self.config, is_preview=False)
+        self._populate_track_table(collection, initial_status="queued")
         self._refresh_progress_counters()
         self.footer_status_label.setText(f"Downloading {total} track(s)...")
 
@@ -788,8 +904,8 @@ class MainWindow(QMainWindow):
         self._refresh_progress_counters()
 
     @staticmethod
-    def _make_status_item(status: TrackStatus, error: str = "") -> QTableWidgetItem:
-        label, color_hex = _STATUS_META[status]
+    def _make_status_item(status: str, error: str = "") -> QTableWidgetItem:
+        label, color_hex = _STATUS_META.get(status, ("Queued", "#A1A1AA"))
         item = QTableWidgetItem(label)
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         item.setForeground(QColor(color_hex))
@@ -801,7 +917,7 @@ class MainWindow(QMainWindow):
         total = len(self._track_states)
         if total == 0:
             self.progress_bar.setValue(0)
-            self.counters_label.setText("0 / 0 tracks")
+            self.counters_label.setText("0 / 0")
             return
         done = sum(1 for s in self._track_states.values() if s == "done")
         skipped = sum(1 for s in self._track_states.values() if s == "skipped")
@@ -811,11 +927,12 @@ class MainWindow(QMainWindow):
 
         self.progress_bar.setValue(round((finished / total) * 100))
         self.counters_label.setText(
-            f"{finished}/{total} · Done {done} · Skipped {skipped} · Failed {failed}"
+            f"{finished}/{total} · Done {done} · Skip {skipped} · Fail {failed}"
         )
 
     def _on_download_finished(self, summary: DownloadSummary) -> None:
         self.last_output_dir = summary.output_dir
+        self.preview_card.state_badge.setText("Completed")
         self.footer_status_label.setText(
             f"Finished '{summary.collection_name}': {summary.completed} done, "
             f"{summary.skipped} skipped, {summary.failed} failed"
@@ -826,8 +943,7 @@ class MainWindow(QMainWindow):
             self._set_busy_state(False)
 
     def _on_download_failed(self, message: str) -> None:
-        self.collection_title_label.setText("Download failed")
-        self.collection_meta_label.setText(message)
+        self.preview_card.set_error_state(message)
         self.footer_status_label.setText(f"Error: {message}")
         if not self.url_queue:
             self._set_busy_state(False)
@@ -851,6 +967,8 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.config_path.parent)))
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        if self.preview_worker is not None and self.preview_worker.isRunning():
+            self.preview_worker.wait(1000)
         if self.worker is not None and self.worker.isRunning():
             self.worker.request_stop()
             self.worker.wait(2000)

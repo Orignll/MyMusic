@@ -4,50 +4,59 @@ from __future__ import annotations
 
 
 def build_stylesheet(scale_percent: int = 100) -> str:
-    """Return a clean, cohesive dark QSS stylesheet scaled to the given percentage."""
+    """Return a smooth, modern dark QSS stylesheet scaled to the given percentage."""
     factor = max(0.75, min(2.0, scale_percent / 100.0))
 
     def px(value: int) -> int:
         return max(1, round(value * factor))
 
     base_font = px(13)
-    title_font = px(18)
-    section_font = px(14)
+    title_font = px(17)
+    preview_title_font = px(19)
+    section_font = px(13)
     small_font = px(11)
     pad_sm = px(6)
     pad_md = px(12)
-    pad_lg = px(18)
-    radius_sm = px(6)
-    radius_md = px(10)
-    radius_pill = px(15)
+    radius_sm = px(8)
+    radius_md = px(12)
+    radius_pill = px(16)
 
     return f"""
     QWidget {{
-        background-color: #0E0F12;
+        background-color: #0B0C10;
         color: #F4F4F5;
-        font-family: "Segoe UI Variable", "Segoe UI", "Inter", sans-serif;
+        font-family: "Segoe UI", "Segoe UI Variable Text", "Inter", sans-serif;
         font-size: {base_font}px;
     }}
 
     QMainWindow {{
-        background-color: #0E0F12;
+        background-color: #0B0C10;
     }}
 
     QFrame#Card {{
-        background-color: #16181D;
-        border: 1px solid #242730;
+        background-color: #13151B;
+        border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: {radius_md}px;
     }}
 
     QFrame#SubCard {{
-        background-color: #121418;
-        border: 1px solid #20232C;
+        background-color: #181B23;
+        border: 1px solid rgba(255, 255, 255, 0.06);
         border-radius: {radius_sm}px;
     }}
 
+    QFrame#PreviewCard {{
+        background-color: transparent;
+        border: none;
+    }}
+
     QFrame#HeaderBar {{
-        background-color: #0E0F12;
-        border-bottom: 1px solid #1E2028;
+        background-color: #0E1015;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }}
+
+    QLabel {{
+        background-color: transparent;
     }}
 
     QLabel#AppTitle {{
@@ -57,6 +66,18 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         letter-spacing: -0.3px;
     }}
 
+    QLabel#PreviewTitle {{
+        font-size: {preview_title_font}px;
+        font-weight: 700;
+        color: #FFFFFF;
+        letter-spacing: -0.3px;
+    }}
+
+    QLabel#PreviewSubtitle {{
+        font-size: {base_font}px;
+        color: #D4D4D8;
+    }}
+
     QLabel#SectionTitle {{
         font-size: {section_font}px;
         font-weight: 600;
@@ -64,14 +85,25 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QLabel#Muted {{
-        color: #A1A1AA;
+        color: #9CA3AF;
         font-size: {small_font}px;
+    }}
+
+    QLabel#KindPill {{
+        background-color: rgba(255, 255, 255, 0.10);
+        color: #F4F4F5;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: {px(9)}px;
+        padding: {px(2)}px {px(8)}px;
+        font-size: {px(10)}px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
     }}
 
     QLabel#PreviewLabel {{
         color: #D4D4D8;
-        background-color: #111317;
-        border: 1px solid #242730;
+        background-color: #0E1015;
+        border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: {radius_sm}px;
         padding: {pad_sm}px {pad_md}px;
         font-family: "Cascadia Code", "Consolas", monospace;
@@ -81,9 +113,9 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     QLabel#StatusPillOk {{
         background-color: rgba(29, 185, 84, 0.14);
         color: #4ADE80;
-        border: 1px solid rgba(29, 185, 84, 0.30);
-        border-radius: {px(10)}px;
-        padding: {px(2)}px {px(8)}px;
+        border: 1px solid rgba(29, 185, 84, 0.28);
+        border-radius: {px(11)}px;
+        padding: {px(4)}px {px(11)}px;
         font-size: {small_font}px;
         font-weight: 600;
     }}
@@ -91,22 +123,22 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     QLabel#StatusPillWarn {{
         background-color: rgba(245, 158, 11, 0.14);
         color: #FBBF24;
-        border: 1px solid rgba(245, 158, 11, 0.30);
-        border-radius: {px(10)}px;
-        padding: {px(2)}px {px(8)}px;
+        border: 1px solid rgba(245, 158, 11, 0.28);
+        border-radius: {px(11)}px;
+        padding: {px(4)}px {px(11)}px;
         font-size: {small_font}px;
         font-weight: 600;
     }}
 
     QFrame#NavSegment {{
-        background-color: #16181D;
-        border: 1px solid #242730;
+        background-color: #161820;
+        border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: {radius_pill}px;
     }}
 
     QPushButton#NavButton {{
         background-color: transparent;
-        color: #A1A1AA;
+        color: #9CA3AF;
         border: none;
         border-radius: {px(12)}px;
         padding: {px(6)}px {px(14)}px;
@@ -118,65 +150,71 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QPushButton#NavButton:checked {{
-        background-color: #232630;
-        color: #FAFAFA;
+        background-color: #252936;
+        color: #FFFFFF;
     }}
 
     QLineEdit, QComboBox, QSpinBox {{
-        background-color: #111317;
+        background-color: #0E1015;
         color: #F4F4F5;
-        border: 1px solid #272A34;
+        border: 1px solid rgba(255, 255, 255, 0.09);
         border-radius: {radius_sm}px;
-        padding: {px(7)}px {px(10)}px;
+        padding: {px(8)}px {px(12)}px;
         selection-background-color: #1DB954;
         selection-color: #090A0C;
     }}
 
     QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
         border: 1px solid #1DB954;
+        background-color: #11131A;
     }}
 
     QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
-        background-color: #121418;
+        background-color: #101218;
         color: #52525B;
-        border-color: #1E2028;
+        border-color: rgba(255, 255, 255, 0.04);
     }}
 
     QComboBox::drop-down {{
         border: none;
-        width: {px(22)}px;
+        width: {px(24)}px;
     }}
 
     QComboBox QAbstractItemView {{
-        background-color: #16181D;
+        background-color: #161922;
         color: #F4F4F5;
-        border: 1px solid #2A2D38;
-        selection-background-color: #232630;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        border-radius: {radius_sm}px;
+        selection-background-color: #252A38;
     }}
 
     QPushButton {{
-        background-color: #1E2028;
+        background-color: #1B1E27;
         color: #F4F4F5;
-        border: 1px solid #2B2E39;
+        border: 1px solid rgba(255, 255, 255, 0.09);
         border-radius: {radius_sm}px;
         padding: {px(8)}px {px(14)}px;
         font-weight: 600;
     }}
 
     QPushButton:hover {{
-        background-color: #262934;
-        border-color: #363A48;
+        background-color: #242834;
+        border-color: rgba(255, 255, 255, 0.16);
+    }}
+
+    QPushButton:pressed {{
+        background-color: #161820;
     }}
 
     QPushButton:disabled {{
-        background-color: #15171C;
+        background-color: #12141A;
         color: #52525B;
-        border-color: #1F222A;
+        border-color: rgba(255, 255, 255, 0.04);
     }}
 
     QPushButton#PrimaryButton {{
         background-color: #1DB954;
-        color: #07120B;
+        color: #06130A;
         border: none;
         font-weight: 700;
     }}
@@ -185,15 +223,33 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         background-color: #1ED760;
     }}
 
+    QPushButton#PrimaryButton:pressed {{
+        background-color: #18A349;
+    }}
+
     QPushButton#PrimaryButton:disabled {{
-        background-color: #163823;
-        color: #4E7A5D;
+        background-color: #153320;
+        color: #4A7258;
+    }}
+
+    QPushButton#CardActionPill {{
+        background-color: #FFFFFF;
+        color: #0B0C10;
+        border: none;
+        border-radius: {px(18)}px;
+        padding: {px(9)}px {px(20)}px;
+        font-weight: 700;
+    }}
+
+    QPushButton#CardActionPill:hover {{
+        background-color: #1ED760;
+        color: #051109;
     }}
 
     QPushButton#DangerButton {{
         background-color: rgba(239, 68, 68, 0.14);
         color: #F87171;
-        border: 1px solid rgba(239, 68, 68, 0.35);
+        border: 1px solid rgba(239, 68, 68, 0.30);
     }}
 
     QPushButton#DangerButton:hover {{
@@ -201,58 +257,59 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QPushButton#DangerButton:disabled {{
-        background-color: #15171C;
+        background-color: #12141A;
         color: #52525B;
-        border-color: #1F222A;
+        border-color: rgba(255, 255, 255, 0.04);
     }}
 
     QProgressBar {{
-        background-color: #111317;
-        border: 1px solid #242730;
-        border-radius: {px(4)}px;
-        height: {px(8)}px;
+        background-color: rgba(255, 255, 255, 0.10);
+        border: none;
+        border-radius: {px(3)}px;
+        height: {px(6)}px;
         text-align: center;
     }}
 
     QProgressBar::chunk {{
-        background-color: #1DB954;
+        background-color: #1ED760;
         border-radius: {px(3)}px;
     }}
 
     QTableWidget {{
-        background-color: #16181D;
-        alternate-background-color: #14161B;
-        border: 1px solid #242730;
+        background-color: #13151B;
+        alternate-background-color: #151820;
+        border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: {radius_md}px;
         gridline-color: transparent;
         outline: 0;
     }}
 
     QTableWidget::item {{
-        padding: {px(6)}px {px(8)}px;
-        border-bottom: 1px solid #1E2129;
+        padding: {px(6)}px {px(10)}px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
     }}
 
     QTableWidget::item:selected {{
-        background-color: #20242E;
-        color: #FAFAFA;
+        background-color: rgba(255, 255, 255, 0.06);
+        color: #FFFFFF;
     }}
 
     QHeaderView::section {{
-        background-color: #121418;
-        color: #A1A1AA;
+        background-color: #101218;
+        color: #9CA3AF;
         border: none;
-        border-bottom: 1px solid #242730;
-        padding: {px(8)}px;
-        font-size: {small_font}px;
-        font-weight: 600;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        padding: {px(9)}px {px(10)}px;
+        font-size: {px(10)}px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
         text-transform: uppercase;
     }}
 
     QPlainTextEdit {{
-        background-color: #111317;
+        background-color: #0E1015;
         color: #D4D4D8;
-        border: 1px solid #242730;
+        border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: {radius_sm}px;
         font-family: "Cascadia Code", "Consolas", monospace;
         font-size: {small_font}px;
@@ -268,8 +325,8 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         width: {px(16)}px;
         height: {px(16)}px;
         border-radius: {px(4)}px;
-        border: 1px solid #3A3F4D;
-        background-color: #111317;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background-color: #0E1015;
     }}
 
     QCheckBox::indicator:checked {{
@@ -279,18 +336,18 @@ def build_stylesheet(scale_percent: int = 100) -> str:
 
     QScrollBar:vertical {{
         background: transparent;
-        width: {px(8)}px;
-        margin: 2px;
+        width: {px(7)}px;
+        margin: 4px 2px;
     }}
 
     QScrollBar::handle:vertical {{
-        background: #2B2E39;
-        border-radius: {px(4)}px;
-        min-height: {px(24)}px;
+        background: rgba(255, 255, 255, 0.16);
+        border-radius: {px(3)}px;
+        min-height: {px(28)}px;
     }}
 
     QScrollBar::handle:vertical:hover {{
-        background: #3F4454;
+        background: rgba(255, 255, 255, 0.28);
     }}
 
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
