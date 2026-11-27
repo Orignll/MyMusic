@@ -1,0 +1,291 @@
+"""Spotify URL/URI parser and Spotify Web API metadata client."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import urlparse
+
+import spotipy
+from spotipy.exceptions import SpotifyException
+from spotipy.oauth2 import SpotifyClientCredentials
+
+from mymusic.config import load_spotify_credentials
+from mymusic.models import CollectionMetadata, ResourceKind, SpotifyResource, TrackMetadata
+
+_SUPPORTED_KINDS: tuple[ResourceKind, ...] = ("track", "album", "playlist")
+_SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{22}$")
+
+
+class SpotifyUrlError(ValueError):
+    """Raised when a Spotify URL or URI is invalid or unsupported."""
+
+
+class SpotifyCredentialsError(RuntimeError):
+    """Raised when Spotify API credentials are missing or invalid."""
+
+
+class SpotifyFetchError(RuntimeError):
+    """Raised when fetching metadata from Spotify Web API fails."""
+
+
+def parse_spotify_url(raw_input: str) -> SpotifyResource:
+    """Parse a Spotify HTTP URL or spotify: URI into a SpotifyResource."""
+    text = (raw_input or "").strip()
+    if not text:
+        raise SpotifyUrlError("Masukkan link atau URI Spotify yang valid.")
+
+    if text.startswith("spotify:"):
+        return _parse_spotify_uri(text)
+
+    parsed = urlparse(text)
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+
+    if host != "open.spotify.com":
+        raise SpotifyUrlError(
+            "Link harus berasal dari open.spotify.com atau berupa spotify: URI."
+        )
+
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if segments and segments[0].startswith("intl-"):
+        segments = segments[1:]
+    if segments and segments[0] == "embed":
+        segments = segments[1:]
+
+    if len(segments) < 2:
+        raise SpotifyUrlError("Format link Spotify tidak dikenali.")
+
+    kind_raw, spotify_id = segments[0].lower(), segments[1]
+    return _build_resource(kind_raw, spotify_id, text)
+
+
+def _parse_spotify_uri(uri: str) -> SpotifyResource:
+    parts = [p for p in uri.split(":") if p]
+    # Standard: spotify:playlist:<id>, Legacy: spotify:user:<user>:playlist:<id>
+    if len(parts) == 3:
+        _, kind_raw, spotify_id = parts
+    elif len(parts) == 5 and parts[1].lower() == "user":
+        _, _, _, kind_raw, spotify_id = parts
+    else:
+        raise SpotifyUrlError("Format spotify: URI tidak dikenali.")
+    return _build_resource(kind_raw.lower(), spotify_id, uri)
+
+
+def _build_resource(kind_raw: str, spotify_id: str, source_url: str) -> SpotifyResource:
+    if kind_raw in ("artist", "show", "episode", "user"):
+        raise SpotifyUrlError(
+            f"Tipe '{kind_raw}' belum didukung. Gunakan link track, album, atau playlist."
+        )
+    if kind_raw not in _SUPPORTED_KINDS:
+        raise SpotifyUrlError(f"Tipe resource Spotify '{kind_raw}' tidak didukung.")
+    if not _SPOTIFY_ID_RE.match(spotify_id):
+        raise SpotifyUrlError(f"ID Spotify tidak valid: '{spotify_id}'.")
+
+    kind: ResourceKind = kind_raw  # type: ignore[assignment]
+    return SpotifyResource(kind=kind, spotify_id=spotify_id, source_url=source_url)
+
+
+def _pick_cover_url(images: list[dict[str, Any]] | None) -> str | None:
+    if not images:
+        return None
+    # Spotify normally returns largest first; sort defensively when dimensions exist.
+    sorted_imgs = sorted(
+        (img for img in images if isinstance(img, dict) and img.get("url")),
+        key=lambda img: (img.get("width") or 0) * (img.get("height") or 0),
+        reverse=True,
+    )
+    return sorted_imgs[0]["url"] if sorted_imgs else None
+
+
+def _extract_names(items: list[dict[str, Any]] | None) -> list[str]:
+    if not items:
+        return []
+    return [str(item["name"]).strip() for item in items if isinstance(item, dict) and item.get("name")]
+
+
+def _extract_year(release_date: str | None) -> str:
+    if not release_date:
+        return ""
+    return str(release_date).strip()[:4]
+
+
+def _normalize_track(
+    raw_track: dict[str, Any],
+    *,
+    fallback_album: dict[str, Any] | None = None,
+    playlist_index: int | None = None,
+    playlist_total: int | None = None,
+) -> TrackMetadata | None:
+    if not raw_track or not raw_track.get("name"):
+        return None
+
+    album_obj = raw_track.get("album") or fallback_album or {}
+    artists = _extract_names(raw_track.get("artists"))
+    album_artists = _extract_names(album_obj.get("artists")) or artists
+    cover_url = _pick_cover_url(album_obj.get("images"))
+    release_year = _extract_year(album_obj.get("release_date"))
+    external_ids = raw_track.get("external_ids") or {}
+
+    track_number = playlist_index if playlist_index is not None else int(raw_track.get("track_number") or 1)
+    total_tracks = (
+        playlist_total
+        if playlist_total is not None
+        else int(album_obj.get("total_tracks") or 1)
+    )
+
+    return TrackMetadata(
+        spotify_id=str(raw_track.get("id") or ""),
+        title=str(raw_track["name"]).strip(),
+        artists=artists or ["Unknown Artist"],
+        album=str(album_obj.get("name") or "Unknown Album").strip(),
+        album_artists=album_artists or ["Unknown Artist"],
+        release_year=release_year,
+        track_number=track_number,
+        total_tracks=total_tracks,
+        disc_number=int(raw_track.get("disc_number") or 1),
+        duration_ms=int(raw_track.get("duration_ms") or 0),
+        cover_url=cover_url,
+        isrc=external_ids.get("isrc"),
+    )
+
+
+class SpotifyMetadataClient:
+    """Fetch normalized playlist, album, and track metadata via Spotify Web API."""
+
+    def __init__(
+        self,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        *,
+        sp_client: Any = None,
+    ) -> None:
+        if sp_client is not None:
+            self._sp = sp_client
+            return
+
+        env_id, env_secret = load_spotify_credentials()
+        cid = (client_id if client_id is not None else env_id).strip()
+        secret = (client_secret if client_secret is not None else env_secret).strip()
+        if not cid or not secret:
+            raise SpotifyCredentialsError(
+                "SPOTIFY_CLIENT_ID dan SPOTIFY_CLIENT_SECRET belum diisi. "
+                "Tambahkan ke file .env atau menu Settings."
+            )
+
+        auth_manager = SpotifyClientCredentials(client_id=cid, client_secret=secret)
+        self._sp = spotipy.Spotify(auth_manager=auth_manager, requests_timeout=15)
+
+    def fetch(self, url_or_uri: str) -> CollectionMetadata:
+        """Parse a Spotify URL/URI and fetch full metadata including all paginated tracks."""
+        resource = parse_spotify_url(url_or_uri)
+        try:
+            if resource.kind == "track":
+                return self._fetch_track(resource.spotify_id)
+            if resource.kind == "album":
+                return self._fetch_album(resource.spotify_id)
+            return self._fetch_playlist(resource.spotify_id)
+        except SpotifyException as exc:
+            raise _map_spotify_exception(exc) from exc
+        except (SpotifyUrlError, SpotifyCredentialsError, SpotifyFetchError):
+            raise
+        except Exception as exc:
+            raise SpotifyFetchError(f"Gagal mengambil data dari Spotify: {exc}") from exc
+
+    def _fetch_track(self, track_id: str) -> CollectionMetadata:
+        raw = self._sp.track(track_id)
+        track = _normalize_track(raw)
+        if track is None:
+            raise SpotifyFetchError("Data track dari Spotify kosong atau tidak tersedia.")
+        return CollectionMetadata(
+            kind="track",
+            spotify_id=track_id,
+            name=track.title,
+            owner_or_artist=track.artists_text,
+            cover_url=track.cover_url,
+            tracks=[track],
+        )
+
+    def _fetch_album(self, album_id: str) -> CollectionMetadata:
+        album = self._sp.album(album_id)
+        album_artists = _extract_names(album.get("artists"))
+        cover_url = _pick_cover_url(album.get("images"))
+        raw_items = self._collect_pages(album.get("tracks") or self._sp.album_tracks(album_id, limit=50))
+        total = int(album.get("total_tracks") or len(raw_items) or 1)
+
+        tracks: list[TrackMetadata] = []
+        for idx, item in enumerate(raw_items, start=1):
+            track = _normalize_track(
+                item,
+                fallback_album=album,
+                playlist_index=int(item.get("track_number") or idx),
+                playlist_total=total,
+            )
+            if track is not None:
+                tracks.append(track)
+
+        return CollectionMetadata(
+            kind="album",
+            spotify_id=album_id,
+            name=str(album.get("name") or "Unknown Album").strip(),
+            owner_or_artist=", ".join(album_artists) if album_artists else "Unknown Artist",
+            cover_url=cover_url,
+            tracks=tracks,
+        )
+
+    def _fetch_playlist(self, playlist_id: str) -> CollectionMetadata:
+        playlist = self._sp.playlist(playlist_id)
+        owner = (playlist.get("owner") or {}).get("display_name") or "Spotify"
+        cover_url = _pick_cover_url(playlist.get("images"))
+        first_page = playlist.get("tracks") or self._sp.playlist_items(playlist_id, limit=100)
+        raw_entries = self._collect_pages(first_page)
+
+        valid_raw_tracks: list[dict[str, Any]] = []
+        for entry in raw_entries:
+            if not isinstance(entry, dict):
+                continue
+            track_obj = entry.get("track")
+            if isinstance(track_obj, dict) and track_obj.get("name"):
+                # Skip podcast episodes if present inside mixed playlists.
+                if track_obj.get("type", "track") == "track":
+                    valid_raw_tracks.append(track_obj)
+
+        total = len(valid_raw_tracks)
+        tracks: list[TrackMetadata] = []
+        for idx, raw_track in enumerate(valid_raw_tracks, start=1):
+            track = _normalize_track(
+                raw_track,
+                playlist_index=idx,
+                playlist_total=total,
+            )
+            if track is not None:
+                tracks.append(track)
+
+        return CollectionMetadata(
+            kind="playlist",
+            spotify_id=playlist_id,
+            name=str(playlist.get("name") or "Unknown Playlist").strip(),
+            owner_or_artist=str(owner).strip(),
+            cover_url=cover_url,
+            tracks=tracks,
+        )
+
+    def _collect_pages(self, page: dict[str, Any] | None) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        current = page
+        while current:
+            items.extend(current.get("items") or [])
+            current = self._sp.next(current) if current.get("next") else None
+        return items
+
+
+def _map_spotify_exception(exc: SpotifyException) -> SpotifyFetchError:
+    status = getattr(exc, "http_status", None)
+    if status == 401:
+        return SpotifyFetchError("Kredensial Spotify ditolak (401). Periksa Client ID & Client Secret.")
+    if status == 404:
+        return SpotifyFetchError("Playlist, album, atau track tidak ditemukan / bersifat privat (404).")
+    if status == 429:
+        return SpotifyFetchError("Terkena batas permintaan Spotify API (429). Coba lagi sebentar.")
+    return SpotifyFetchError(f"Error Spotify API ({status}): {exc.msg}")

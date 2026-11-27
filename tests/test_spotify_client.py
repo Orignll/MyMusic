@@ -1,0 +1,245 @@
+"""Unit tests for Spotify URL parsing and Spotify Web API metadata client."""
+
+from __future__ import annotations
+
+import pytest
+from spotipy.exceptions import SpotifyException
+
+from mymusic.spotify_client import (
+    SpotifyCredentialsError,
+    SpotifyFetchError,
+    SpotifyMetadataClient,
+    SpotifyUrlError,
+    parse_spotify_url,
+)
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected_kind", "expected_id"),
+    [
+        (
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123",
+            "playlist",
+            "37i9dQZF1DXcBWIGoYBM5M",
+        ),
+        (
+            "https://open.spotify.com/intl-id/album/4aawyAB9vmqN3uQ7FjRGTy",
+            "album",
+            "4aawyAB9vmqN3uQ7FjRGTy",
+        ),
+        (
+            "https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT",
+            "track",
+            "4cOdK2wGLETKBW3PvgPWqT",
+        ),
+        (
+            "spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+            "track",
+            "4cOdK2wGLETKBW3PvgPWqT",
+        ),
+        (
+            "spotify:user:spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+            "playlist",
+            "37i9dQZF1DXcBWIGoYBM5M",
+        ),
+    ],
+)
+def test_parse_spotify_url_valid(raw_url: str, expected_kind: str, expected_id: str) -> None:
+    res = parse_spotify_url(raw_url)
+    assert res.kind == expected_kind
+    assert res.spotify_id == expected_id
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "https://example.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+        "https://open.spotify.com/artist/0OdUWJ0sBjDrqHygGUXeCF",
+        "https://open.spotify.com/episode/512ojhOuo1ktJprKbVcKyQ",
+        "https://open.spotify.com/playlist/not_valid_id",
+        "spotify:invalid:123",
+    ],
+)
+def test_parse_spotify_url_invalid(bad_url: str) -> None:
+    with pytest.raises(SpotifyUrlError):
+        parse_spotify_url(bad_url)
+
+
+class FakeSpotipy:
+    """In-memory stub simulating spotipy.Spotify responses and pagination."""
+
+    def __init__(self) -> None:
+        self.pages: dict[str, dict] = {}
+        self.error: SpotifyException | None = None
+
+    def track(self, track_id: str) -> dict:
+        if self.error:
+            raise self.error
+        return {
+            "id": track_id,
+            "name": "Never Gonna Give You Up",
+            "artists": [{"name": "Rick Astley"}],
+            "track_number": 1,
+            "disc_number": 1,
+            "duration_ms": 213573,
+            "external_ids": {"isrc": "GBARL9300135"},
+            "album": {
+                "name": "Whenever You Need Somebody",
+                "artists": [{"name": "Rick Astley"}],
+                "release_date": "1987-11-16",
+                "total_tracks": 10,
+                "images": [
+                    {"url": "https://img/small.jpg", "width": 64, "height": 64},
+                    {"url": "https://img/large.jpg", "width": 640, "height": 640},
+                ],
+            },
+        }
+
+    def album(self, album_id: str) -> dict:
+        if self.error:
+            raise self.error
+        self.pages["album_page_2"] = {
+            "items": [
+                {
+                    "id": "track2",
+                    "name": "Song Two",
+                    "artists": [{"name": "Artist B"}],
+                    "track_number": 2,
+                    "disc_number": 1,
+                    "duration_ms": 180000,
+                }
+            ],
+            "next": None,
+        }
+        return {
+            "id": album_id,
+            "name": "Test Album",
+            "artists": [{"name": "Artist A"}],
+            "release_date": "2024-05-01",
+            "total_tracks": 2,
+            "images": [{"url": "https://img/album.jpg", "width": 640, "height": 640}],
+            "tracks": {
+                "items": [
+                    {
+                        "id": "track1",
+                        "name": "Song One",
+                        "artists": [{"name": "Artist A"}],
+                        "track_number": 1,
+                        "disc_number": 1,
+                        "duration_ms": 200000,
+                    }
+                ],
+                "next": "album_page_2",
+            },
+        }
+
+    def playlist(self, playlist_id: str) -> dict:
+        if self.error:
+            raise self.error
+        self.pages["pl_page_2"] = {
+            "items": [
+                {"track": None},
+                {
+                    "track": {
+                        "type": "episode",
+                        "name": "Ignored Episode",
+                    }
+                },
+                {
+                    "track": {
+                        "id": "pl2",
+                        "type": "track",
+                        "name": "Playlist Track 2",
+                        "artists": [{"name": "Artist 2"}],
+                        "duration_ms": 195000,
+                        "album": {
+                            "name": "Album 2",
+                            "release_date": "2022",
+                            "images": [{"url": "https://img/t2.jpg", "width": 300, "height": 300}],
+                        },
+                    }
+                },
+            ],
+            "next": None,
+        }
+        return {
+            "id": playlist_id,
+            "name": "Big Playlist",
+            "owner": {"display_name": "Tester"},
+            "images": [{"url": "https://img/pl.jpg", "width": 640, "height": 640}],
+            "tracks": {
+                "items": [
+                    {
+                        "track": {
+                            "id": "pl1",
+                            "type": "track",
+                            "name": "Playlist Track 1",
+                            "artists": [{"name": "Artist 1"}, {"name": "Feat Artist"}],
+                            "duration_ms": 210000,
+                            "album": {
+                                "name": "Album 1",
+                                "release_date": "2021-03-10",
+                                "images": [{"url": "https://img/t1.jpg", "width": 640, "height": 640}],
+                            },
+                        }
+                    }
+                ],
+                "next": "pl_page_2",
+            },
+        }
+
+    def next(self, page: dict) -> dict | None:
+        key = page.get("next")
+        return self.pages.get(key) if key else None
+
+
+def test_client_requires_credentials(monkeypatch) -> None:
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+    with pytest.raises(SpotifyCredentialsError):
+        SpotifyMetadataClient(client_id="", client_secret="")
+
+
+def test_fetch_single_track() -> None:
+    client = SpotifyMetadataClient(sp_client=FakeSpotipy())
+    col = client.fetch("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+    assert col.kind == "track"
+    assert col.name == "Never Gonna Give You Up"
+    assert len(col.tracks) == 1
+    t = col.tracks[0]
+    assert t.cover_url == "https://img/large.jpg"
+    assert t.release_year == "1987"
+    assert t.isrc == "GBARL9300135"
+
+
+def test_fetch_album_with_pagination() -> None:
+    client = SpotifyMetadataClient(sp_client=FakeSpotipy())
+    col = client.fetch("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy")
+    assert col.kind == "album"
+    assert col.name == "Test Album"
+    assert len(col.tracks) == 2
+    assert col.tracks[1].album == "Test Album"
+    assert col.tracks[1].cover_url == "https://img/album.jpg"
+    assert col.tracks[1].release_year == "2024"
+
+
+def test_fetch_playlist_with_pagination_and_filters() -> None:
+    client = SpotifyMetadataClient(sp_client=FakeSpotipy())
+    col = client.fetch("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+    assert col.kind == "playlist"
+    assert col.owner_or_artist == "Tester"
+    assert len(col.tracks) == 2
+    assert col.tracks[0].artists_text == "Artist 1, Feat Artist"
+    assert col.tracks[0].track_number == 1
+    assert col.tracks[1].track_number == 2
+    assert col.tracks[1].total_tracks == 2
+
+
+def test_spotify_404_raises_fetch_error() -> None:
+    fake = FakeSpotipy()
+    fake.error = SpotifyException(http_status=404, code=-1, msg="Not found")
+    client = SpotifyMetadataClient(sp_client=fake)
+    with pytest.raises(SpotifyFetchError, match="404"):
+        client.fetch("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
