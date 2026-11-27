@@ -65,3 +65,13 @@ def test_load_spotify_credentials_from_env_file(tmp_path: Path, monkeypatch) -> 
 
 def test_ffmpeg_is_available() -> None:
     assert find_ffmpeg() is not None
+
+
+def test_find_ffmpeg_prefers_bundled_meipass(tmp_path: Path, monkeypatch) -> None:
+    import sys
+
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    bundled = tmp_path / exe_name
+    bundled.write_bytes(b"stub")
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert find_ffmpeg() == str(bundled)

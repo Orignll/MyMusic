@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -42,6 +43,8 @@ class AppConfig:
     use_closest_match: bool = False
     ui_scale_percent: int = 100
     youtube_cookies_path: str = ""
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
 
     def __post_init__(self) -> None:
         if not self.output_dir:
@@ -81,17 +84,32 @@ def save_config(config: AppConfig, config_path: Path | None = None) -> Path:
     return path
 
 
-def load_spotify_credentials(env_file: Path | None = None) -> tuple[str, str]:
-    """Load Spotify Client ID and Client Secret from environment or .env file."""
+def load_spotify_credentials(
+    env_file: Path | None = None,
+    config: AppConfig | None = None,
+) -> tuple[str, str]:
+    """Load Spotify Client ID and Client Secret from config, environment, or .env."""
     if env_file is not None:
         load_dotenv(dotenv_path=env_file, override=False)
     else:
         load_dotenv(override=False)
-    client_id = os.getenv("SPOTIFY_CLIENT_ID", "").strip()
-    client_secret = os.getenv("SPOTIFY_CLIENT_SECRET", "").strip()
-    return client_id, client_secret
+    env_id = os.getenv("SPOTIFY_CLIENT_ID", "").strip()
+    env_secret = os.getenv("SPOTIFY_CLIENT_SECRET", "").strip()
+    cfg_id = config.spotify_client_id.strip() if config else ""
+    cfg_secret = config.spotify_client_secret.strip() if config else ""
+    return cfg_id or env_id, cfg_secret or env_secret
 
 
 def find_ffmpeg() -> str | None:
-    """Locate the ffmpeg executable on PATH."""
+    """Locate the ffmpeg executable (bundled PyInstaller binary, beside exe, or PATH)."""
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / exe_name)
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).parent / exe_name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
     return shutil.which("ffmpeg")

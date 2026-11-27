@@ -24,7 +24,15 @@ Aplikasi desktop (PyQt6) untuk mengunduh dan mengonversi metadata playlist, albu
    ```powershell
    .\.venv\Scripts\Activate.ps1
    ```
-3. Jalankan pengujian:
+3. Jalankan aplikasi atau pengujian:
    ```powershell
+   python main.py
    pytest
    ```
+
+## Build Executable (.exe)
+Untuk membangun `dist\MyMusic.exe` (dengan FFmpeg otomatis dibundel jika tersedia di `PATH`):
+```powershell
+.\.venv\Scripts\pip.exe install -r requirements-dev.txt
+.\.venv\Scripts\pyinstaller.exe --clean --noconfirm MyMusic.spec
+```

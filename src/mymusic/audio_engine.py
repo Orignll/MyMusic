@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -393,7 +394,10 @@ class DownloadManager:
             emit("converting")
             converted_file = tmp_dir / f"converted.{self.config.audio_format}"
             cmd = build_ffmpeg_command(self.ffmpeg_path, source_file, converted_file, self.config)
-            proc = subprocess.run(cmd, capture_output=True, text=True)
+            run_kwargs: dict[str, Any] = {"capture_output": True, "text": True}
+            if sys.platform == "win32":
+                run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            proc = subprocess.run(cmd, **run_kwargs)
             if proc.returncode != 0 or not converted_file.exists():
                 err_msg = (proc.stderr or "").strip() or f"FFmpeg gagal dengan kode {proc.returncode}"
                 raise AudioDownloadError(err_msg)
