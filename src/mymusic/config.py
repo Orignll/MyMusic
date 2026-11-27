@@ -113,3 +113,16 @@ def find_ffmpeg() -> str | None:
         if candidate.is_file():
             return str(candidate)
     return shutil.which("ffmpeg")
+
+
+def find_asset(filename: str) -> Path | None:
+    """Locate an asset file inside PyInstaller bundle or project assets directory."""
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / filename)
+    candidates.append(Path(__file__).resolve().parents[2] / "assets" / filename)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -45,6 +45,7 @@ from mymusic.config import (
     SUPPORTED_FORMATS,
     SUPPORTED_SAMPLE_RATES,
     default_config_path,
+    find_asset,
     find_ffmpeg,
     load_config,
     load_spotify_credentials,
@@ -125,6 +126,9 @@ class MainWindow(QMainWindow):
         self._track_states: dict[int, TrackStatus] = {}
 
         self.setWindowTitle(f"MyMusic {__version__}")
+        icon_file = find_asset("app.ico") or find_asset("app.png")
+        if icon_file is not None:
+            self.setWindowIcon(QIcon(str(icon_file)))
         self._apply_window_size_and_style()
         self._build_ui()
         self._load_settings_into_form()
@@ -159,6 +163,19 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(header)
         layout.setContentsMargins(20, 12, 20, 12)
         layout.setSpacing(12)
+
+        logo_png = find_asset("app.png")
+        if logo_png is not None:
+            logo_label = QLabel()
+            pixmap = QPixmap(str(logo_png)).scaled(
+                36,
+                36,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            logo_label.setPixmap(pixmap)
+            logo_label.setFixedSize(36, 36)
+            layout.addWidget(logo_label)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
@@ -844,6 +861,9 @@ def run_app() -> int:
     """Launch the MyMusic PyQt6 desktop application."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("MyMusic")
+    icon_file = find_asset("app.ico") or find_asset("app.png")
+    if icon_file is not None:
+        app.setWindowIcon(QIcon(str(icon_file)))
     window = MainWindow()
     window.show()
     return app.exec()

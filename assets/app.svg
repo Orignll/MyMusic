@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A1E26"/>
+      <stop offset="100%" stop-color="#0B0D11"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="32%" r="55%">
+      <stop offset="0%" stop-color="#1DB954" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1DB954" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="emerald" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22E568"/>
+      <stop offset="100%" stop-color="#179C46"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" stroke="#2C313D" stroke-width="4"/>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#glow)"/>
+  <!-- Symmetric audio equalizer bars -->
+  <rect x="88" y="204" width="32" height="104" rx="16" fill="url(#emerald)" opacity="0.72"/>
+  <rect x="140" y="152" width="32" height="168" rx="16" fill="url(#emerald)"/>
+  <rect x="340" y="152" width="32" height="168" rx="16" fill="url(#emerald)"/>
+  <rect x="392" y="204" width="32" height="104" rx="16" fill="url(#emerald)" opacity="0.72"/>
+  <!-- Center download arrow -->
+  <path d="M256 122 L256 284" stroke="#F8FAFC" stroke-width="34" stroke-linecap="round"/>
+  <path d="M210 240 L256 292 L302 240" fill="none" stroke="#F8FAFC" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Bottom dock bar -->
+  <rect x="152" y="348" width="208" height="28" rx="14" fill="#F8FAFC"/>
+</svg>

@@ -64,6 +64,7 @@ class _StubAudioProvider:
 def test_settings_controls_and_persistence(qapp, tmp_path: Path) -> None:
     cfg_path = tmp_path / "settings.json"
     win = MainWindow(config_path=cfg_path)
+    assert not win.windowIcon().isNull()
 
     # Switch to Settings page
     win.btn_nav_settings.click()

@@ -9,10 +9,17 @@ from PyInstaller.utils.hooks import collect_submodules
 
 project_root = Path(SPECPATH)
 binaries = []
+datas = []
 
 ffmpeg_bin = shutil.which("ffmpeg")
 if ffmpeg_bin:
     binaries.append((ffmpeg_bin, "."))
+
+assets_dir = project_root / "assets"
+if assets_dir.is_dir():
+    datas.append((str(assets_dir), "assets"))
+
+icon_path = assets_dir / "app.ico"
 
 hiddenimports = [
     *collect_submodules("mutagen"),
@@ -24,7 +31,7 @@ a = Analysis(
     [str(project_root / "main.py")],
     pathex=[str(project_root / "src")],
     binaries=binaries,
-    datas=[],
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -55,4 +62,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=str(icon_path) if icon_path.is_file() else None,
 )
