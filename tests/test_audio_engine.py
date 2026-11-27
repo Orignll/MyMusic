@@ -151,3 +151,71 @@ def test_download_manager_respects_cancel_event(tmp_path: Path) -> None:
     assert summary.cancelled == 1
     assert summary.completed == 0
     assert provider.calls == []
+
+
+def test_download_manager_enriches_per_track_cover_and_album(tmp_path: Path) -> None:
+    from mutagen.id3 import ID3
+
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg is not None
+
+    cfg = AppConfig(output_dir=str(tmp_path), audio_format="mp3", bitrate_kbps=192, max_workers=1)
+    provider = FakeAudioProvider(ffmpeg)
+    fetched_urls: list[str | None] = []
+
+    def _enrich(track: TrackMetadata) -> TrackMetadata:
+        return TrackMetadata(
+            spotify_id=track.spotify_id,
+            title=track.title,
+            artists=track.artists,
+            album="Real Album Name",
+            album_artists=track.album_artists,
+            release_year="2025",
+            track_number=track.track_number,
+            total_tracks=track.total_tracks,
+            disc_number=1,
+            duration_ms=track.duration_ms,
+            cover_url="https://img/per_track_cover.jpg",
+            needs_enrichment=False,
+        )
+
+    def _cover(url: str | None) -> bytes | None:
+        fetched_urls.append(url)
+        return None
+
+    manager = DownloadManager(
+        cfg,
+        provider=provider,
+        ffmpeg_path=ffmpeg,
+        cover_fetcher=_cover,
+        track_enricher=_enrich,
+    )
+    track = TrackMetadata(
+        spotify_id="t_enrich",
+        title="Enrich Song",
+        artists=["Artist"],
+        album="Shared Playlist",
+        album_artists=["Owner"],
+        release_year="",
+        track_number=1,
+        total_tracks=1,
+        disc_number=1,
+        duration_ms=200000,
+        cover_url="https://mosaic/shared.jpg",
+        needs_enrichment=True,
+    )
+    collection = CollectionMetadata(
+        kind="playlist",
+        spotify_id="pl_e",
+        name="Shared Playlist",
+        owner_or_artist="Owner",
+        tracks=[track],
+    )
+    summary = manager.download_collection(collection)
+    assert summary.completed == 1
+    assert fetched_urls == ["https://img/per_track_cover.jpg"]
+
+    out_mp3 = tmp_path / "Shared Playlist" / "01. Enrich Song - Artist.mp3"
+    tags = ID3(str(out_mp3))
+    assert str(tags["TALB"]) == "Real Album Name"
+    assert str(tags["TDRC"]) == "2025"

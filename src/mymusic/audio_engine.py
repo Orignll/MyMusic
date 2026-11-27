@@ -266,11 +266,13 @@ class DownloadManager:
         provider: Any = None,
         ffmpeg_path: str | None = None,
         cover_fetcher: Callable[[str | None], bytes | None] = download_cover_bytes,
+        track_enricher: Callable[[TrackMetadata], TrackMetadata] | None = None,
     ) -> None:
         self.config = config
         self.provider = provider or YtDlpAudioProvider(cookies_path=config.youtube_cookies_path)
         self.ffmpeg_path = ffmpeg_path or find_ffmpeg()
         self.cover_fetcher = cover_fetcher
+        self.track_enricher = track_enricher
 
     def download_collection(
         self,
@@ -406,8 +408,14 @@ class DownloadManager:
                 return emit("cancelled")
 
             emit("tagging")
-            cover_bytes = self.cover_fetcher(track.cover_url)
-            tag_audio_file(converted_file, track, cover_bytes)
+            active_track = track
+            if self.track_enricher is not None and track.needs_enrichment:
+                try:
+                    active_track = self.track_enricher(track)
+                except Exception:
+                    active_track = track
+            cover_bytes = self.cover_fetcher(active_track.cover_url)
+            tag_audio_file(converted_file, active_track, cover_bytes)
 
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(converted_file), str(dest_path))

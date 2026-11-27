@@ -298,3 +298,64 @@ def test_playlist_falls_back_to_embed_when_api_omits_tracks_and_401() -> None:
     assert col.tracks[0].title == "Porcelain - live"
     assert col.tracks[0].artists == ["Men I Trust"]
     assert col.tracks[0].spotify_id == "3adTKXlKNUwwEZswm4lxGz"
+    assert col.tracks[0].needs_enrichment is True
+
+    enriched = client.enrich_track(col.tracks[0])
+    assert enriched.album == "Whenever You Need Somebody"
+    assert enriched.cover_url == "https://img/large.jpg"
+    assert enriched.release_year == "1987"
+    assert enriched.track_number == 1
+    assert enriched.needs_enrichment is False
+
+
+def test_enrich_track_falls_back_to_embed_track_when_api_fails() -> None:
+    import json
+
+    from mymusic.models import TrackMetadata
+
+    class _FailingTrackSpotipy(FakeSpotipy):
+        def track(self, track_id: str) -> dict:
+            raise SpotifyException(http_status=403, code=-1, msg="Forbidden")
+
+    embed_track = {
+        "props": {
+            "pageProps": {
+                "state": {
+                    "data": {
+                        "entity": {
+                            "artists": [{"name": "Men I Trust"}],
+                            "releaseDate": {"isoString": "2025-02-11T00:00:00Z"},
+                            "visualIdentity": {
+                                "image": [{"url": "https://img/per_track_640.jpg", "maxWidth": 640, "maxHeight": 640}]
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+    html = f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(embed_track)}</script></html>'
+
+    client = SpotifyMetadataClient(
+        sp_client=_FailingTrackSpotipy(),
+        http_get=lambda _url, _hdr: (200, html),
+    )
+    base_track = TrackMetadata(
+        spotify_id="3adTKXlKNUwwEZswm4lxGz",
+        title="Porcelain - live",
+        artists=["Men I Trust"],
+        album="MIT lv",
+        album_artists=["Orignll"],
+        release_year="",
+        track_number=4,
+        total_tracks=44,
+        disc_number=1,
+        duration_ms=213529,
+        cover_url="https://mosaic/shared.jpg",
+        needs_enrichment=True,
+    )
+    enriched = client.enrich_track(base_track)
+    assert enriched.cover_url == "https://img/per_track_640.jpg"
+    assert enriched.release_year == "2025"
+    assert enriched.track_number == 4
+    assert enriched.needs_enrichment is False

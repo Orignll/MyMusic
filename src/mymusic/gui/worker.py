@@ -105,6 +105,7 @@ class DownloadWorker(QThread):
 
     def run(self) -> None:
         try:
+            sp_client: SpotifyMetadataClient | None = None
             if self._preloaded_collection is not None:
                 collection = self._preloaded_collection
                 cover_bytes = self._preloaded_cover
@@ -131,11 +132,16 @@ class DownloadWorker(QThread):
                 )
                 return
 
-            manager = (
-                self._manager_factory(self.config)
-                if self._manager_factory is not None
-                else DownloadManager(self.config)
-            )
+            if self._manager_factory is not None:
+                manager = self._manager_factory(self.config)
+            else:
+                if sp_client is None and any(t.needs_enrichment for t in collection.tracks):
+                    try:
+                        sp_client = _build_spotify_client(self.config, self._client_factory)
+                    except Exception:
+                        sp_client = None
+                enricher = sp_client.enrich_track if sp_client is not None else None
+                manager = DownloadManager(self.config, track_enricher=enricher)
             summary = manager.download_collection(
                 collection,
                 cancel_event=self.cancel_event,

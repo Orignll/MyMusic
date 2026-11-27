@@ -33,6 +33,7 @@ class TrackMetadata:
     duration_ms: int
     cover_url: str | None = None
     isrc: str | None = None
+    needs_enrichment: bool = False
 
     @property
     def artists_text(self) -> str:

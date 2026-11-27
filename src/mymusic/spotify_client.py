@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any, Callable
 from urllib.parse import urlparse
 
@@ -182,6 +183,7 @@ class SpotifyMetadataClient:
         http_get: Callable[[str, dict[str, str] | None], tuple[int, str]] = _default_http_get,
     ) -> None:
         self._http_get = http_get
+        self._sp_lock = threading.Lock()
         if sp_client is not None:
             self._sp = sp_client
             return
@@ -351,6 +353,7 @@ class SpotifyMetadataClient:
                     disc_number=1,
                     duration_ms=int(item.get("duration") or 0),
                     cover_url=cover_url,
+                    needs_enrichment=bool(track_id),
                 )
             )
 
@@ -362,6 +365,55 @@ class SpotifyMetadataClient:
             cover_url=cover_url,
             tracks=tracks,
         )
+
+    def enrich_track(self, track: TrackMetadata) -> TrackMetadata:
+        """Fetch per-track album, release year, and cover art for embed-sourced playlist tracks."""
+        if not track.needs_enrichment or not track.spotify_id:
+            return track
+
+        try:
+            with self._sp_lock:
+                raw = self._sp.track(track.spotify_id)
+            enriched = _normalize_track(
+                raw,
+                playlist_index=track.track_number,
+                playlist_total=track.total_tracks,
+            )
+            if enriched is not None:
+                return enriched
+        except Exception:
+            pass
+
+        try:
+            status, html = self._http_get(
+                f"https://open.spotify.com/embed/track/{track.spotify_id}",
+                None,
+            )
+            if status < 400:
+                state = _extract_embed_state(html)
+                entity = state.get("data", {}).get("entity") or {}
+                per_track_cover = _pick_cover_url((entity.get("visualIdentity") or {}).get("image"))
+                per_track_year = _extract_year((entity.get("releaseDate") or {}).get("isoString"))
+                per_track_artists = _extract_names(entity.get("artists"))
+                return TrackMetadata(
+                    spotify_id=track.spotify_id,
+                    title=track.title,
+                    artists=per_track_artists or track.artists,
+                    album=track.album,
+                    album_artists=per_track_artists or track.album_artists,
+                    release_year=per_track_year or track.release_year,
+                    track_number=track.track_number,
+                    total_tracks=track.total_tracks,
+                    disc_number=track.disc_number,
+                    duration_ms=track.duration_ms,
+                    cover_url=per_track_cover or track.cover_url,
+                    isrc=track.isrc,
+                    needs_enrichment=False,
+                )
+        except Exception:
+            pass
+
+        return track
 
     def _collect_pages(self, page: dict[str, Any] | None) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
