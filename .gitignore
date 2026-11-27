@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+.venv/
+venv/
+env/
+
+# Secrets & local config
+.env
+.env.local
+config.local.json
+cookies*.txt
+
+# Logs & downloads
+logs/
+*.log
+downloads/
+output/
+*.mp3
+*.m4a
+*.flac
+*.opus
+*.wav
+
+# Testing & caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Build artifacts
+build/
+dist/
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
