@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Vinyl-Note emblem scaled into 108dp adaptive safe zone -->
+    <group
+        android:scaleX="0.145"
+        android:scaleY="0.145"
+        android:translateX="16.8"
+        android:translateY="16.8">
+        <!-- Orbital acoustic arc -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M 118,258 A 108,108 0 0,0 232,426"
+            android:strokeAlpha="0.35"
+            android:strokeColor="#2DD4BF"
+            android:strokeLineCap="round"
+            android:strokeWidth="16" />
+        <!-- Geometric stem & angled ribbon flag -->
+        <path
+            android:pathData="M 254,322 L 254,134 C 254,114 274,114 286,118 L 380,152 C 396,158 396,176 390,194 L 382,210 C 376,222 362,222 350,216 L 296,196 L 296,322 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="254"
+                    android:endY="322"
+                    android:startX="254"
+                    android:startY="118"
+                    android:type="linear">
+                    <item android:color="#FFFFFF" android:offset="0.0" />
+                    <item android:color="#DCE4EE" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Vinyl disc notehead -->
+        <path android:pathData="M 214,240 A 82,82 0 1,1 213.99,240 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="296"
+                    android:endY="404"
+                    android:startX="132"
+                    android:startY="240"
+                    android:type="linear">
+                    <item android:color="#34D399" android:offset="0.0" />
+                    <item android:color="#06B6D4" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Groove ring & spindle hole -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M 214,268 A 54,54 0 1,1 213.99,268 Z"
+            android:strokeAlpha="0.28"
+            android:strokeColor="#090B0F"
+            android:strokeWidth="6" />
+        <path
+            android:fillColor="#0D1016"
+            android:pathData="M 214,297 A 25,25 0 1,1 213.99,297 Z" />
+    </group>
+</vector>

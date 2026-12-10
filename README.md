@@ -91,6 +91,17 @@ Build a single portable Windows executable with FFmpeg and application icons bun
 
 The output binary is generated at `dist\MyMusic.exe`.
 
+## Android App (`android/`)
+
+A standalone Android app built with **Kotlin**, **Jetpack Compose**, **youtubedl-android (`yt-dlp` + `FFmpeg` + `QuickJS`)**, and **MediaStore** (`Music/MyMusic/`) lives in `android/`.
+
+```powershell
+cd android
+.\gradlew.bat testDebugUnitTest assembleDebug
+```
+
+The debug APK is generated at `android\app\build\outputs\apk\debug\app-debug.apk`.
+
 ## Running Tests
 
 ```powershell
