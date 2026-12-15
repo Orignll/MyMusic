@@ -228,3 +228,28 @@ def test_ytdlp_provider_base_opts_detects_js_runtime(monkeypatch) -> None:
     opts = YtDlpAudioProvider()._base_opts()
     assert opts["js_runtimes"] == {"node": {"path": "C:/node.exe"}}
     assert opts["retries"] == 3
+
+
+def test_download_manager_subset_track_indices(tmp_path: Path) -> None:
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg is not None
+
+    cfg = AppConfig(output_dir=str(tmp_path), audio_format="mp3", bitrate_kbps=192, max_workers=1)
+    provider = FakeAudioProvider(ffmpeg)
+    manager = DownloadManager(cfg, provider=provider, ffmpeg_path=ffmpeg, cover_fetcher=lambda _u: None)
+
+    tracks = [_make_track(1, "First", "A1"), _make_track(2, "Second", "A2"), _make_track(3, "Third", "A3")]
+    collection = CollectionMetadata(
+        kind="playlist",
+        spotify_id="pl_sub",
+        name="Subset Mix",
+        owner_or_artist="Tester",
+        tracks=tracks,
+    )
+    summary = manager.download_collection(collection, track_indices=[1])
+    assert summary.total == 1
+    assert summary.completed == 1
+    assert summary.results[0].index == 1
+    assert provider.calls == ["sp_2"]
+    assert not (tmp_path / "Subset Mix" / "01. First - A1.mp3").exists()
+    assert (tmp_path / "Subset Mix" / "02. Second - A2.mp3").exists()

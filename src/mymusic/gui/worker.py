@@ -84,6 +84,7 @@ class DownloadWorker(QThread):
         *,
         preloaded_collection: CollectionMetadata | None = None,
         preloaded_cover: bytes | None = None,
+        selected_indices: list[int] | None = None,
         client_factory: Callable[[AppConfig], SpotifyMetadataClient] | None = None,
         manager_factory: Callable[[AppConfig], DownloadManager] | None = None,
         cover_fetcher: Callable[[str | None], bytes | None] = download_cover_bytes,
@@ -94,6 +95,7 @@ class DownloadWorker(QThread):
         self.cancel_event = threading.Event()
         self._preloaded_collection = preloaded_collection
         self._preloaded_cover = preloaded_cover
+        self.selected_indices = selected_indices
         self._client_factory = client_factory
         self._manager_factory = manager_factory
         self._cover_fetcher = cover_fetcher
@@ -122,12 +124,13 @@ class DownloadWorker(QThread):
             self.collection_loaded.emit(collection, cover_bytes)
 
             if self.cancel_event.is_set():
+                batch_count = len(self.selected_indices) if self.selected_indices is not None else len(collection.tracks)
                 self.finished_summary.emit(
                     DownloadSummary(
                         collection_name=collection.name,
                         output_dir=Path(self.config.output_dir),
-                        total=len(collection.tracks),
-                        cancelled=len(collection.tracks),
+                        total=batch_count,
+                        cancelled=batch_count,
                     )
                 )
                 return
@@ -144,6 +147,7 @@ class DownloadWorker(QThread):
                 manager = DownloadManager(self.config, track_enricher=enricher)
             summary = manager.download_collection(
                 collection,
+                track_indices=self.selected_indices,
                 cancel_event=self.cancel_event,
                 on_progress=self._on_track_progress,
             )

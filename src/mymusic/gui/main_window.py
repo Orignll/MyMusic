@@ -12,7 +12,6 @@ from typing import Callable
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QButtonGroup,
     QCheckBox,
@@ -21,7 +20,6 @@ from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -31,7 +29,6 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QStackedWidget,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -51,7 +48,7 @@ from mymusic.config import (
     save_config,
 )
 from mymusic.gui.styles import build_stylesheet
-from mymusic.gui.widgets import CollectionPreviewCard, StatusPillDelegate
+from mymusic.gui.widgets import CollectionPreviewCard, SelectionActionBar, TrackTable
 from mymusic.gui.worker import DownloadWorker, PreviewWorker
 from mymusic.models import CollectionMetadata, TrackMetadata
 from mymusic.naming import build_track_filename
@@ -138,6 +135,7 @@ class MainWindow(QMainWindow):
         self._logger = _setup_file_logger(self.config_path.parent)
 
         self.url_queue: deque[str] = deque()
+        self.track_job_queue: deque[list[int]] = deque()
         self.worker: DownloadWorker | None = None
         self.preview_worker: PreviewWorker | None = None
         self.previewed_url: str = ""
@@ -145,7 +143,9 @@ class MainWindow(QMainWindow):
         self.previewed_cover: bytes | None = None
         self.current_collection: CollectionMetadata | None = None
         self.last_output_dir: Path = Path(self.config.output_dir)
-        self._track_states: dict[int, TrackStatus] = {}
+        self._track_states: dict[int, str] = {}
+        self._track_errors: dict[int, str] = {}
+        self._active_batch_indices: set[int] | None = None
 
         self.setWindowTitle(f"MyMusic {__version__}")
         icon_file = find_asset("app.ico") or find_asset("app.png")
@@ -334,34 +334,23 @@ class MainWindow(QMainWindow):
         self.progress_bar = self.preview_card.progress_bar
         layout.addWidget(self.preview_card)
 
-        # Track Table
-        self.track_table = QTableWidget(0, 5)
-        self.track_table.setHorizontalHeaderLabels(["#", "Title", "Artist", "Duration", "Status"])
-        self.track_table.verticalHeader().setVisible(False)
-        self.track_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.track_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.track_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.track_table.setAlternatingRowColors(True)
-        self.track_table.setShowGrid(False)
-        self.track_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.track_table.verticalHeader().setDefaultSectionSize(38)
-        self.track_table.setItemDelegateForColumn(4, StatusPillDelegate(self.track_table))
+        # Selection Action Bar (revealed smoothly on hold)
+        self.selection_bar = SelectionActionBar()
+        self.selection_bar.select_all_clicked.connect(self._on_select_all)
+        self.selection_bar.clear_clicked.connect(self._on_clear_selection)
+        self.selection_bar.cancel_clicked.connect(self._on_cancel_selection)
+        self.selection_bar.download_selected_clicked.connect(self.download_selected_tracks)
+        layout.addWidget(self.selection_bar)
 
-        header = self.track_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.track_table.setColumnWidth(0, 48)
-        self.track_table.setColumnWidth(3, 96)
-        self.track_table.setColumnWidth(4, 136)
-
+        # Track Table with per-row download button & hold-to-select checkboxes
+        self.track_table = TrackTable()
+        self.track_table.selection_mode_changed.connect(self._on_selection_mode_changed)
+        self.track_table.selection_count_changed.connect(self._on_selection_count_changed)
         layout.addWidget(self.track_table, stretch=1)
 
-        # Footer + Collapsible Log Drawer
+        # Subtle interaction hint + Footer + Collapsible Log Drawer
         footer_row = QHBoxLayout()
-        self.footer_status_label = QLabel("Idle")
+        self.footer_status_label = QLabel("Idle · Hold a track to multi-select, or click Download per song")
         self.footer_status_label.setObjectName("Muted")
         self.btn_toggle_log = QPushButton("Show Log")
         self.btn_toggle_log.setCheckable(True)
@@ -742,13 +731,15 @@ class MainWindow(QMainWindow):
         self.previewed_collection = collection
         self.previewed_cover = cover_bytes
         self.current_collection = collection
+        self._active_batch_indices = None
 
         self.preview_card.set_collection(collection, cover_bytes, self.config, is_preview=True)
+        self.preview_card.btn_card_action.setText("Download All")
         self._populate_track_table(collection, initial_status="ready")
         self.counters_label.setText(f"0 / {len(collection.tracks)}")
         self.progress_bar.setValue(0)
         self.footer_status_label.setText(
-            f"Preview ready: '{collection.name}' ({len(collection.tracks)} tracks). Click Download to start."
+            f"Preview ready: '{collection.name}' ({len(collection.tracks)} tracks). Click Download per song or hold to select."
         )
         self._append_log(f"Preview '{collection.name}': {len(collection.tracks)} lagu siap diunduh.")
 
@@ -760,8 +751,94 @@ class MainWindow(QMainWindow):
         self.footer_status_label.setText(f"Preview error: {message}")
         QMessageBox.warning(self, "MyMusic Preview", message)
 
+    def _on_selection_mode_changed(self, active: bool) -> None:
+        self.selection_bar.set_expanded(active)
+        self._refresh_all_row_actions()
+        if not active:
+            self._update_card_action_label()
+
+    def _on_selection_count_changed(self, count: int) -> None:
+        self.selection_bar.update_count(count)
+        self._update_card_action_label()
+
+    def _update_card_action_label(self) -> None:
+        if self.track_table.is_selection_mode:
+            count = len(self.track_table.selected_indices())
+            self.preview_card.btn_card_action.setText(
+                f"Download ({count})" if count > 0 else "Download All"
+            )
+        else:
+            self.preview_card.btn_card_action.setText("Download All")
+
+    def _on_select_all(self) -> None:
+        self.track_table.select_all_rows()
+
+    def _on_clear_selection(self) -> None:
+        self.track_table.clear_selected_rows()
+
+    def _on_cancel_selection(self) -> None:
+        self.track_table.exit_selection_mode()
+
+    def download_single_track(self, row_index: int) -> None:
+        """Download or queue a single track from the preview table."""
+        collection = self.current_collection or self.previewed_collection
+        if collection is None or not (0 <= row_index < len(collection.tracks)):
+            return
+
+        self._track_states[row_index] = "queued"
+        self._track_errors.pop(row_index, None)
+        self._apply_row_status(row_index, "queued")
+
+        if self.worker is not None and self.worker.isRunning():
+            self.track_job_queue.append([row_index])
+            self.footer_status_label.setText(
+                f"Queued '{collection.tracks[row_index].title}'..."
+            )
+            return
+
+        self._launch_download_worker(
+            self.previewed_url,
+            preloaded_collection=collection,
+            preloaded_cover=self.previewed_cover,
+            selected_indices=[row_index],
+        )
+
+    def download_selected_tracks(self) -> None:
+        """Download all checked tracks from selection mode."""
+        collection = self.current_collection or self.previewed_collection
+        if collection is None:
+            return
+        indices = self.track_table.selected_indices()
+        if not indices:
+            return
+
+        self.track_table.exit_selection_mode()
+        for idx in indices:
+            self._track_states[idx] = "queued"
+            self._track_errors.pop(idx, None)
+            self._apply_row_status(idx, "queued")
+
+        if self.worker is not None and self.worker.isRunning():
+            self.track_job_queue.append(indices)
+            self.footer_status_label.setText(f"Queued {len(indices)} selected track(s)...")
+            return
+
+        self._launch_download_worker(
+            self.previewed_url,
+            preloaded_collection=collection,
+            preloaded_cover=self.previewed_cover,
+            selected_indices=indices,
+        )
+
     def start_previewed_download(self) -> None:
-        """Start downloading the currently previewed collection immediately."""
+        """Start downloading either selected tracks (if active) or the entire previewed collection."""
+        if self.track_table.is_selection_mode:
+            selected = self.track_table.selected_indices()
+            if selected:
+                self.download_selected_tracks()
+                return
+            self.track_table.exit_selection_mode()
+
         if self.previewed_collection is None:
             return
         if self.worker is not None and self.worker.isRunning():
@@ -770,6 +847,7 @@ class MainWindow(QMainWindow):
             self.previewed_url or self.url_input.text().strip(),
             preloaded_collection=self.previewed_collection,
             preloaded_cover=self.previewed_cover,
+            selected_indices=None,
         )
         self.url_input.clear()
 
@@ -805,6 +883,7 @@ class MainWindow(QMainWindow):
     def clear_queue(self) -> None:
         """Remove all pending URLs from the queue."""
         self.url_queue.clear()
+        self.track_job_queue.clear()
         self._update_queue_bar()
 
     def _update_queue_bar(self) -> None:
@@ -818,6 +897,18 @@ class MainWindow(QMainWindow):
         self.queue_bar.setVisible(True)
 
     def _start_next_in_queue(self) -> None:
+        if self.track_job_queue:
+            collection = self.current_collection or self.previewed_collection
+            next_indices = self.track_job_queue.popleft()
+            if collection is not None:
+                self._launch_download_worker(
+                    self.previewed_url,
+                    preloaded_collection=collection,
+                    preloaded_cover=self.previewed_cover,
+                    selected_indices=next_indices,
+                )
+                return
+
         if not self.url_queue:
             self._set_busy_state(False)
             return
@@ -831,24 +922,39 @@ class MainWindow(QMainWindow):
         *,
         preloaded_collection: CollectionMetadata | None = None,
         preloaded_cover: bytes | None = None,
+        selected_indices: list[int] | None = None,
     ) -> None:
         self._set_busy_state(True)
+        self._active_batch_indices = set(selected_indices) if selected_indices is not None else None
         if preloaded_collection is None:
+            self.track_table.reset_selection_state()
             self.track_table.setRowCount(0)
             self._track_states.clear()
+            self._track_errors.clear()
             self.preview_card.set_loading_state("Fetching Spotify metadata...", target_url)
             self.footer_status_label.setText("Connecting to Spotify...")
         else:
             self.preview_card.set_collection(
                 preloaded_collection, preloaded_cover, self.config, is_preview=False
             )
-            self.footer_status_label.setText(f"Starting download for '{preloaded_collection.name}'...")
+            if selected_indices is not None and len(selected_indices) == 1:
+                t_name = preloaded_collection.tracks[selected_indices[0]].title
+                self.footer_status_label.setText(f"Downloading '{t_name}'...")
+            elif selected_indices is not None:
+                self.footer_status_label.setText(
+                    f"Downloading {len(selected_indices)} selected track(s)..."
+                )
+            else:
+                self.footer_status_label.setText(
+                    f"Starting download for '{preloaded_collection.name}'..."
+                )
 
         self.worker = DownloadWorker(
             target_url,
             self.config,
             preloaded_collection=preloaded_collection,
             preloaded_cover=preloaded_cover,
+            selected_indices=selected_indices,
             client_factory=self._client_factory,
             manager_factory=self._manager_factory,
             cover_fetcher=self._cover_fetcher,
@@ -868,6 +974,7 @@ class MainWindow(QMainWindow):
     def stop_downloads(self) -> None:
         """Cancel the current download and clear any remaining queued URLs."""
         self.url_queue.clear()
+        self.track_job_queue.clear()
         self._update_queue_bar()
         if self.worker is not None and self.worker.isRunning():
             self.btn_stop.setEnabled(False)
@@ -876,9 +983,13 @@ class MainWindow(QMainWindow):
 
     def _populate_track_table(self, collection: CollectionMetadata, *, initial_status: str) -> None:
         total = len(collection.tracks)
+        self.track_table.reset_selection_state()
         self.track_table.setRowCount(total)
-        self._track_states = {i: "queued" for i in range(total)}
+        self._track_states = {i: initial_status for i in range(total)}
+        self._track_errors.clear()
         for idx, track in enumerate(collection.tracks):
+            self.track_table.install_row_checkbox(idx)
+
             num_item = QTableWidgetItem(str(track.track_number))
             num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             num_item.setForeground(QColor("#9CA3AF"))
@@ -888,28 +999,79 @@ class MainWindow(QMainWindow):
             dur_item = QTableWidgetItem(_format_duration(track.duration_ms))
             dur_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             dur_item.setForeground(QColor("#9CA3AF"))
-            status_item = self._make_status_item(initial_status)
 
-            self.track_table.setItem(idx, 0, num_item)
-            self.track_table.setItem(idx, 1, title_item)
-            self.track_table.setItem(idx, 2, artist_item)
-            self.track_table.setItem(idx, 3, dur_item)
-            self.track_table.setItem(idx, 4, status_item)
+            self.track_table.setItem(idx, TrackTable.COL_NUM, num_item)
+            self.track_table.setItem(idx, TrackTable.COL_TITLE, title_item)
+            self.track_table.setItem(idx, TrackTable.COL_ARTIST, artist_item)
+            self.track_table.setItem(idx, TrackTable.COL_DURATION, dur_item)
+            self._apply_row_status(idx, initial_status)
+
+    def _apply_row_status(self, row: int, status: str, error: str = "") -> None:
+        if row >= self.track_table.rowCount():
+            return
+        if not self.track_table.is_selection_mode and status in ("ready", "failed", "cancelled"):
+            btn_text = "↻ Retry" if status == "failed" else "↓ Download"
+            btn = QPushButton(btn_text)
+            btn.setObjectName("RowRetryBtn" if status == "failed" else "RowActionBtn")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            if error:
+                btn.setToolTip(error)
+            btn.clicked.connect(lambda _checked=False, r=row: self.download_single_track(r))
+
+            holder = QWidget()
+            holder.setStyleSheet("background: transparent;")
+            lay = QHBoxLayout(holder)
+            lay.setContentsMargins(10, 4, 10, 4)
+            lay.addWidget(btn)
+            self.track_table.setItem(row, TrackTable.COL_STATUS, self._make_status_item(status, error))
+            self.track_table.setCellWidget(row, TrackTable.COL_STATUS, holder)
+        else:
+            self.track_table.removeCellWidget(row, TrackTable.COL_STATUS)
+            self.track_table.setItem(row, TrackTable.COL_STATUS, self._make_status_item(status, error))
+
+    def _refresh_all_row_actions(self) -> None:
+        for row, status in self._track_states.items():
+            self._apply_row_status(row, status, self._track_errors.get(row, ""))
 
     def _on_collection_loaded(self, collection: CollectionMetadata, cover_bytes: bytes | None) -> None:
+        already_populated = (
+            self.current_collection is not None
+            and self.current_collection.spotify_id == collection.spotify_id
+            and self.track_table.rowCount() == len(collection.tracks)
+        )
         self.current_collection = collection
-        total = len(collection.tracks)
         self.preview_card.set_collection(collection, cover_bytes, self.config, is_preview=False)
-        self._populate_track_table(collection, initial_status="queued")
+
+        if not already_populated:
+            self._populate_track_table(collection, initial_status="queued")
+        elif self._active_batch_indices is not None:
+            for idx in self._active_batch_indices:
+                self._track_states[idx] = "queued"
+                self._track_errors.pop(idx, None)
+                self._apply_row_status(idx, "queued")
+        else:
+            for idx in range(len(collection.tracks)):
+                self._track_states[idx] = "queued"
+                self._track_errors.pop(idx, None)
+                self._apply_row_status(idx, "queued")
+
         self._refresh_progress_counters()
-        self.footer_status_label.setText(f"Downloading {total} track(s)...")
+        active_count = (
+            len(self._active_batch_indices)
+            if self._active_batch_indices is not None
+            else len(collection.tracks)
+        )
+        self.footer_status_label.setText(f"Downloading {active_count} track(s)...")
 
     def _on_track_updated(self, result: TrackResult) -> None:
         if result.index >= self.track_table.rowCount():
             return
         self._track_states[result.index] = result.status
-        item = self._make_status_item(result.status, result.error)
-        self.track_table.setItem(result.index, 4, item)
+        if result.error:
+            self._track_errors[result.index] = result.error
+        else:
+            self._track_errors.pop(result.index, None)
+        self._apply_row_status(result.index, result.status, result.error)
         self._refresh_progress_counters()
 
     @staticmethod
@@ -932,12 +1094,24 @@ class MainWindow(QMainWindow):
         skipped = sum(1 for s in self._track_states.values() if s == "skipped")
         failed = sum(1 for s in self._track_states.values() if s == "failed")
         cancelled = sum(1 for s in self._track_states.values() if s == "cancelled")
-        finished = done + skipped + failed + cancelled
 
-        self.progress_bar.setValue(round((finished / total) * 100))
-        self.counters_label.setText(
-            f"{finished}/{total} · Done {done} · Skip {skipped} · Fail {failed}"
-        )
+        if self._active_batch_indices:
+            batch_total = len(self._active_batch_indices)
+            batch_finished = sum(
+                1
+                for i in self._active_batch_indices
+                if self._track_states.get(i) in ("done", "skipped", "failed", "cancelled")
+            )
+            self.progress_bar.setValue(round((batch_finished / batch_total) * 100))
+            self.counters_label.setText(
+                f"{done + skipped}/{total} done · Batch {batch_finished}/{batch_total}"
+            )
+        else:
+            finished = done + skipped + failed + cancelled
+            self.progress_bar.setValue(round((finished / total) * 100))
+            self.counters_label.setText(
+                f"{finished}/{total} · Done {done} · Skip {skipped} · Fail {failed}"
+            )
 
     def _on_download_finished(self, summary: DownloadSummary) -> None:
         self.last_output_dir = summary.output_dir
@@ -946,10 +1120,14 @@ class MainWindow(QMainWindow):
             f"Finished '{summary.collection_name}': {summary.completed} done, "
             f"{summary.skipped} skipped, {summary.failed} failed"
         )
-        if self.url_queue:
+        if self.track_job_queue or self.url_queue:
             self._start_next_in_queue()
         else:
+            self._active_batch_indices = None
             self._set_busy_state(False)
+            if self.previewed_collection is not None:
+                self.preview_card.btn_card_action.setVisible(True)
+                self._update_card_action_label()
 
     def _on_download_failed(self, message: str) -> None:
         self.preview_card.set_error_state(message)

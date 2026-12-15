@@ -1,6 +1,14 @@
 package com.mymusic.app.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +36,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,6 +113,8 @@ fun CollectionPreviewCard(
     isBusyDownloading: Boolean,
     finishedCount: Int,
     totalCount: Int,
+    selectedCount: Int = 0,
+    isSelectionMode: Boolean = false,
     onDownloadClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -256,9 +267,14 @@ fun CollectionPreviewCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val fraction = if (totalCount > 0) finishedCount.toFloat() / totalCount.toFloat() else 0f
+                val targetFraction = if (totalCount > 0) finishedCount.toFloat() / totalCount.toFloat() else 0f
+                val animatedFraction by animateFloatAsState(
+                    targetValue = targetFraction.coerceIn(0f, 1f),
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                    label = "collectionProgress",
+                )
                 LinearProgressIndicator(
-                    progress = { fraction },
+                    progress = { animatedFraction },
                     modifier = Modifier
                         .weight(1f)
                         .height(6.dp)
@@ -273,13 +289,42 @@ fun CollectionPreviewCard(
                     fontSize = 11.sp,
                 )
 
-                if (collection != null && !isBusyDownloading && !isLoading && collection.tracks.isNotEmpty()) {
+                val showActionButton = collection != null &&
+                    !isLoading &&
+                    collection.tracks.isNotEmpty() &&
+                    (isSelectionMode || !isBusyDownloading)
+                if (showActionButton) {
+                    val buttonEnabled = !isSelectionMode || selectedCount > 0
+                    val btnContainer by animateColorAsState(
+                        targetValue = when {
+                            isSelectionMode && selectedCount > 0 -> EmeraldPrimary
+                            isSelectionMode -> Color.White.copy(alpha = 0.12f)
+                            else -> Color.White
+                        },
+                        animationSpec = tween(durationMillis = 180),
+                        label = "previewBtnBg",
+                    )
+                    val btnContent by animateColorAsState(
+                        targetValue = if (isSelectionMode && selectedCount == 0) TextMuted else Color(0xFF06130A),
+                        animationSpec = tween(durationMillis = 180),
+                        label = "previewBtnFg",
+                    )
+                    val ctaLabel = when {
+                        isSelectionMode && selectedCount > 0 -> "Download ($selectedCount)"
+                        isSelectionMode -> "Select tracks"
+                        collection.tracks.size > 1 -> "Download All"
+                        else -> "Download"
+                    }
+
                     Button(
                         onClick = onDownloadClick,
+                        enabled = buttonEnabled,
                         shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF0B0C10),
+                            containerColor = btnContainer,
+                            contentColor = btnContent,
+                            disabledContainerColor = Color.White.copy(alpha = 0.10f),
+                            disabledContentColor = TextMuted,
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier.height(34.dp),
@@ -290,7 +335,15 @@ fun CollectionPreviewCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Download", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        AnimatedContent(
+                            targetState = ctaLabel,
+                            transitionSpec = {
+                                fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "previewBtnLabel",
+                        ) { label ->
+                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -300,7 +353,7 @@ fun CollectionPreviewCard(
 
 @Composable
 fun StatusPill(status: TrackStatus, modifier: Modifier = Modifier) {
-    val color = when (status) {
+    val targetColor = when (status) {
         TrackStatus.READY, TrackStatus.QUEUED -> TextMuted
         TrackStatus.DOWNLOADING -> StatusBlue
         TrackStatus.CONVERTING -> StatusAmber
@@ -310,6 +363,11 @@ fun StatusPill(status: TrackStatus, modifier: Modifier = Modifier) {
         TrackStatus.FAILED -> StatusRed
         TrackStatus.CANCELLED -> Color(0xFF71717A)
     }
+    val color by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = tween(durationMillis = 200),
+        label = "statusPillColor",
+    )
 
     Surface(
         modifier = modifier,

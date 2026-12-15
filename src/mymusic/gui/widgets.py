@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    pyqtSignal,
+)
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -15,15 +25,20 @@ from PyQt6.QtGui import (
     QRadialGradient,
 )
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QProgressBar,
     QPushButton,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
+    QTableWidget,
     QVBoxLayout,
+    QWidget,
 )
 
 from mymusic.config import AppConfig
@@ -332,3 +347,257 @@ class StatusPillDelegate(QStyledItemDelegate):
         painter.setPen(color)
         painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
+
+
+class SelectionActionBar(QFrame):
+    """Smoothly animated selection toolbar shown when multi-select mode is active."""
+
+    select_all_clicked = pyqtSignal()
+    clear_clicked = pyqtSignal()
+    cancel_clicked = pyqtSignal()
+    download_selected_clicked = pyqtSignal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("SelectionBar")
+        self.setMaximumHeight(0)
+        self.setVisible(False)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+
+        self.count_label = QLabel("0 selected")
+        self.count_label.setObjectName("SectionTitle")
+
+        self.btn_all = QPushButton("All")
+        self.btn_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_all.clicked.connect(self.select_all_clicked.emit)
+
+        self.btn_none = QPushButton("None")
+        self.btn_none.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_none.clicked.connect(self.clear_clicked.emit)
+
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel.clicked.connect(self.cancel_clicked.emit)
+
+        self.btn_download_selected = QPushButton("Download Selected")
+        self.btn_download_selected.setObjectName("PrimaryButton")
+        self.btn_download_selected.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_selected.clicked.connect(self.download_selected_clicked.emit)
+
+        layout.addWidget(self.count_label)
+        layout.addStretch(1)
+        layout.addWidget(self.btn_all)
+        layout.addWidget(self.btn_none)
+        layout.addWidget(self.btn_cancel)
+        layout.addWidget(self.btn_download_selected)
+
+        self._anim = QPropertyAnimation(self, b"maximumHeight", self)
+        self._anim.setDuration(220)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.finished.connect(self._on_anim_finished)
+        self._target_visible = False
+
+    def set_expanded(self, expanded: bool) -> None:
+        if expanded == self._target_visible and (
+            (expanded and self.isVisible()) or (not expanded and not self.isVisible())
+        ):
+            return
+        self._target_visible = expanded
+        self._anim.stop()
+        if expanded:
+            self.setVisible(True)
+            self._anim.setStartValue(self.maximumHeight())
+            self._anim.setEndValue(48)
+        else:
+            self._anim.setStartValue(self.height() if self.isVisible() else self.maximumHeight())
+            self._anim.setEndValue(0)
+        self._anim.start()
+
+    def _on_anim_finished(self) -> None:
+        if not self._target_visible:
+            self.setVisible(False)
+
+    def update_count(self, count: int) -> None:
+        self.count_label.setText(f"{count} track{'s' if count != 1 else ''} selected")
+        self.btn_download_selected.setEnabled(count > 0)
+        self.btn_download_selected.setText(
+            f"Download Selected ({count})" if count > 0 else "Download Selected"
+        )
+
+
+class TrackTable(QTableWidget):
+    """Track list supporting press-and-hold multi-select with smooth column reveal."""
+
+    selection_mode_changed = pyqtSignal(bool)
+    selection_count_changed = pyqtSignal(int)
+
+    COL_SELECT = 0
+    COL_NUM = 1
+    COL_TITLE = 2
+    COL_ARTIST = 3
+    COL_DURATION = 4
+    COL_STATUS = 5
+
+    def __init__(self) -> None:
+        super().__init__(0, 6)
+        self.setHorizontalHeaderLabels(["", "#", "Title", "Artist", "Duration", "Status"])
+        self.verticalHeader().setVisible(False)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.verticalHeader().setDefaultSectionSize(40)
+        self.setItemDelegateForColumn(self.COL_STATUS, StatusPillDelegate(self))
+
+        header = self.horizontalHeader()
+        header.setSectionResizeMode(self.COL_SELECT, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(self.COL_NUM, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(self.COL_TITLE, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self.COL_ARTIST, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self.COL_DURATION, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(self.COL_STATUS, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(self.COL_SELECT, 0)
+        self.setColumnWidth(self.COL_NUM, 44)
+        self.setColumnWidth(self.COL_DURATION, 88)
+        self.setColumnWidth(self.COL_STATUS, 138)
+
+        self._selection_mode = False
+        self._checkboxes: dict[int, QCheckBox] = {}
+        self._press_pos: QPoint | None = None
+        self._press_row: int = -1
+        self._hold_triggered = False
+
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setSingleShot(True)
+        self._hold_timer.setInterval(380)
+        self._hold_timer.timeout.connect(self._on_hold_timeout)
+
+        self._col_anim = QVariantAnimation(self)
+        self._col_anim.setDuration(220)
+        self._col_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._col_anim.valueChanged.connect(lambda val: self.setColumnWidth(self.COL_SELECT, int(val)))
+
+    @property
+    def is_selection_mode(self) -> bool:
+        return self._selection_mode
+
+    def reset_selection_state(self) -> None:
+        self._checkboxes.clear()
+        if self._selection_mode:
+            self._selection_mode = False
+            self._animate_select_column(0)
+            self.selection_mode_changed.emit(False)
+        self.selection_count_changed.emit(0)
+
+    def install_row_checkbox(self, row: int) -> None:
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        lay = QHBoxLayout(container)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cb = QCheckBox()
+        cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        cb.toggled.connect(lambda _checked: self.selection_count_changed.emit(len(self.selected_indices())))
+        lay.addWidget(cb)
+        self._checkboxes[row] = cb
+        self.setCellWidget(row, self.COL_SELECT, container)
+
+    def enter_selection_mode(self, initial_row: int | None = None) -> None:
+        if not self._selection_mode:
+            self._selection_mode = True
+            self._animate_select_column(38)
+            self.selection_mode_changed.emit(True)
+        if initial_row is not None and initial_row in self._checkboxes:
+            self._checkboxes[initial_row].setChecked(True)
+        self.selection_count_changed.emit(len(self.selected_indices()))
+
+    def exit_selection_mode(self) -> None:
+        for cb in self._checkboxes.values():
+            cb.blockSignals(True)
+            cb.setChecked(False)
+            cb.blockSignals(False)
+        if self._selection_mode:
+            self._selection_mode = False
+            self._animate_select_column(0)
+            self.selection_mode_changed.emit(False)
+        self.selection_count_changed.emit(0)
+
+    def select_all_rows(self) -> None:
+        if not self._selection_mode:
+            self.enter_selection_mode()
+        for cb in self._checkboxes.values():
+            cb.blockSignals(True)
+            cb.setChecked(True)
+            cb.blockSignals(False)
+        self.selection_count_changed.emit(len(self.selected_indices()))
+
+    def clear_selected_rows(self) -> None:
+        for cb in self._checkboxes.values():
+            cb.blockSignals(True)
+            cb.setChecked(False)
+            cb.blockSignals(False)
+        self.selection_count_changed.emit(0)
+
+    def toggle_row(self, row: int) -> None:
+        cb = self._checkboxes.get(row)
+        if cb is not None:
+            cb.setChecked(not cb.isChecked())
+
+    def selected_indices(self) -> list[int]:
+        return [row for row in sorted(self._checkboxes) if self._checkboxes[row].isChecked()]
+
+    def _animate_select_column(self, target_width: int) -> None:
+        self._col_anim.stop()
+        self._col_anim.setStartValue(self.columnWidth(self.COL_SELECT))
+        self._col_anim.setEndValue(target_width)
+        self._col_anim.start()
+
+    def _on_hold_timeout(self) -> None:
+        if self._press_row >= 0 and self.rowCount() > 0:
+            self._hold_triggered = True
+            self.enter_selection_mode(self._press_row)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton and self.rowCount() > 0:
+            idx = self.indexAt(event.pos())
+            if idx.isValid() and idx.column() != self.COL_STATUS:
+                self._press_pos = event.pos()
+                self._press_row = idx.row()
+                self._hold_triggered = False
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    self._hold_triggered = True
+                    if not self._selection_mode:
+                        self.enter_selection_mode(idx.row())
+                    else:
+                        self.toggle_row(idx.row())
+                    return
+                self._hold_timer.start()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        if self._press_pos is not None:
+            if (event.pos() - self._press_pos).manhattanLength() > 8:
+                self._hold_timer.stop()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        self._hold_timer.stop()
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and not self._hold_triggered
+            and self._selection_mode
+            and self._press_row >= 0
+        ):
+            idx = self.indexAt(event.pos())
+            if idx.isValid() and idx.row() == self._press_row and idx.column() != self.COL_STATUS:
+                self.toggle_row(self._press_row)
+        self._press_pos = None
+        self._press_row = -1
+        self._hold_triggered = False
+        super().mouseReleaseEvent(event)
+

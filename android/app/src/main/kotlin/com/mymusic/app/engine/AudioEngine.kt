@@ -96,6 +96,14 @@ class AudioEngine(
 
     companion object {
         const val BUNDLED_YTDLP_TAG = "2026.12.06"
+
+        fun normalizeTargetIndices(totalTracks: Int, targetIndices: Collection<Int>?): Set<Int>? {
+            if (targetIndices == null) return null
+            return targetIndices.asSequence()
+                .filter { it in 0 until totalTracks }
+                .sorted()
+                .toSet()
+        }
     }
 
     fun cancelAll(cancelFlag: AtomicBoolean) {
@@ -114,6 +122,7 @@ class AudioEngine(
         cancelFlag: AtomicBoolean,
         onTrackProgress: (TrackProgressEvent) -> Unit,
         onLog: (String) -> Unit,
+        targetIndices: Collection<Int>? = null,
     ): CollectionRunSummary = withContext(Dispatchers.IO) {
         ensureInitialized()
 
@@ -122,6 +131,8 @@ class AudioEngine(
         val manifest = DownloadManifest(File(manifestDir, "${collection.spotifyId}.json"))
 
         val total = collection.tracks.size
+        val normalizedTargets = normalizeTargetIndices(total, targetIndices)
+        val effectiveTotal = normalizedTargets?.size ?: total
         val padWidth = maxOf(2, total.coerceAtLeast(1).toString().length)
         var completed = 0
         var skipped = 0
@@ -129,6 +140,9 @@ class AudioEngine(
         var cancelled = 0
 
         for ((idx, track) in collection.tracks.withIndex()) {
+            if (normalizedTargets != null && idx !in normalizedTargets) {
+                continue
+            }
             if (cancelFlag.get()) {
                 onTrackProgress(TrackProgressEvent(idx, TrackStatus.CANCELLED))
                 cancelled++

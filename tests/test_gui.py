@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QApplication
 from mymusic.audio_engine import DownloadManager
 from mymusic.config import AppConfig, find_ffmpeg, load_config
 from mymusic.gui.main_window import MainWindow
-from mymusic.gui.widgets import extract_dominant_color, render_rounded_cover
+from mymusic.gui.widgets import TrackTable, extract_dominant_color, render_rounded_cover
 from mymusic.models import CollectionMetadata, TrackMetadata
 
 
@@ -56,10 +56,34 @@ class _StubSpotifyClient:
                     album_artists=["Artist One"],
                     release_year="2025",
                     track_number=1,
-                    total_tracks=1,
+                    total_tracks=3,
                     disc_number=1,
                     duration_ms=120000,
-                )
+                ),
+                TrackMetadata(
+                    spotify_id="t2",
+                    title="Beta",
+                    artists=["Artist Two"],
+                    album="Album",
+                    album_artists=["Artist Two"],
+                    release_year="2025",
+                    track_number=2,
+                    total_tracks=3,
+                    disc_number=1,
+                    duration_ms=140000,
+                ),
+                TrackMetadata(
+                    spotify_id="t3",
+                    title="Gamma",
+                    artists=["Artist Three"],
+                    album="Album",
+                    album_artists=["Artist Three"],
+                    release_year="2025",
+                    track_number=3,
+                    total_tracks=3,
+                    disc_number=1,
+                    duration_ms=160000,
+                ),
             ],
         )
 
@@ -134,7 +158,7 @@ def test_settings_controls_and_persistence(qapp, tmp_path: Path) -> None:
     win.close()
 
 
-def test_preview_then_download_reuses_metadata(qapp, tmp_path: Path) -> None:
+def test_preview_then_single_and_hold_select_downloads(qapp, tmp_path: Path) -> None:
     ffmpeg = find_ffmpeg()
     assert ffmpeg is not None
 
@@ -161,17 +185,36 @@ def test_preview_then_download_reuses_metadata(qapp, tmp_path: Path) -> None:
 
     assert stub_client.fetch_calls == 1
     assert win.preview_card.title_label.text() == "Just Ado"
-    assert "Orignll" in win.preview_card.subtitle_label.text()
-    assert win.preview_card.btn_card_action.isVisibleTo(win)
-    assert win.track_table.rowCount() == 1
-    assert win.track_table.item(0, 4).text() == "Ready"
+    assert win.track_table.rowCount() == 3
+    assert win.track_table.item(0, TrackTable.COL_TITLE).text() == "Alpha"
+    assert win.track_table.item(1, TrackTable.COL_STATUS).text() == "Ready"
+    assert win.track_table.is_selection_mode is False
 
-    # Trigger download from preview card; Spotify fetch must NOT run a second time.
-    win.preview_card.btn_card_action.click()
+    # 1. Single-track download button on row 1 (Beta)
+    win.download_single_track(1)
     _pump_until_idle(qapp, win.worker)
 
     assert stub_client.fetch_calls == 1
-    assert win.track_table.item(0, 4).text() == "Done"
-    assert win.progress_bar.value() == 100
+    assert win.track_table.item(0, TrackTable.COL_STATUS).text() == "Ready"
+    assert win.track_table.item(1, TrackTable.COL_STATUS).text() == "Done"
+    assert win.track_table.item(2, TrackTable.COL_STATUS).text() == "Ready"
+    assert (tmp_path / "out" / "Just Ado" / "02. Beta - Artist Two.mp3").exists()
+    assert not (tmp_path / "out" / "Just Ado" / "01. Alpha - Artist One.mp3").exists()
+
+    # 2. Hold-to-select simulation: enter selection mode and select rows 0 and 2
+    win.track_table.enter_selection_mode(0)
+    win.track_table.toggle_row(2)
+    qapp.processEvents()
+    assert win.track_table.is_selection_mode is True
+    assert win.track_table.selected_indices() == [0, 2]
+    assert "2 tracks selected" in win.selection_bar.count_label.text()
+
+    win.download_selected_tracks()
+    _pump_until_idle(qapp, win.worker)
+
+    assert win.track_table.is_selection_mode is False
+    assert win.track_table.item(0, TrackTable.COL_STATUS).text() == "Done"
+    assert win.track_table.item(2, TrackTable.COL_STATUS).text() == "Done"
     assert (tmp_path / "out" / "Just Ado" / "01. Alpha - Artist One.mp3").exists()
+    assert (tmp_path / "out" / "Just Ado" / "03. Gamma - Artist Three.mp3").exists()
     win.close()

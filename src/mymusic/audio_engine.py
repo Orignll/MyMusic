@@ -12,7 +12,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, Sequence
 
 import yt_dlp
 
@@ -309,10 +309,11 @@ class DownloadManager:
         self,
         collection: CollectionMetadata,
         *,
+        track_indices: Sequence[int] | None = None,
         cancel_event: threading.Event | None = None,
         on_progress: StatusCallback | None = None,
     ) -> DownloadSummary:
-        """Download and convert every track in a collection in parallel."""
+        """Download and convert selected (or all) tracks in a collection in parallel."""
         if not self.ffmpeg_path:
             raise AudioDownloadError("FFmpeg tidak ditemukan di PATH sistem.")
 
@@ -322,21 +323,32 @@ class DownloadManager:
         target_dir.mkdir(parents=True, exist_ok=True)
         manifest = DownloadManifest(target_dir)
 
-        total = len(collection.tracks)
-        pad_width = max(2, len(str(max(1, total))))
+        full_total = len(collection.tracks)
+        pad_width = max(2, len(str(max(1, full_total))))
+        if track_indices is None:
+            target_indices = list(range(full_total))
+        else:
+            seen: set[int] = set()
+            target_indices = []
+            for i in track_indices:
+                if 0 <= i < full_total and i not in seen:
+                    seen.add(i)
+                    target_indices.append(i)
+
         summary = DownloadSummary(
             collection_name=collection.name,
             output_dir=target_dir,
-            total=total,
+            total=len(target_indices),
         )
 
-        if total == 0:
+        if not target_indices:
             return summary
 
         results: dict[int, TrackResult] = {}
         with ThreadPoolExecutor(max_workers=self.config.max_workers) as executor:
             future_map = {}
-            for idx, track in enumerate(collection.tracks):
+            for idx in target_indices:
+                track = collection.tracks[idx]
                 filename = build_track_filename(track, self.config, pad_width=pad_width)
                 dest_path = target_dir / filename
                 if manifest.is_completed(track, dest_path):
@@ -386,7 +398,7 @@ class DownloadManager:
                 else:
                     summary.failed += 1
 
-        summary.results = [results[i] for i in range(total)]
+        summary.results = [results[i] for i in target_indices]
         return summary
 
     def _process_single_track(
