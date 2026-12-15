@@ -195,7 +195,9 @@ class SpotifyMetadataClient(
             val album = apiGet("$apiBaseUrl/albums/$albumId", token)
             val albumArtists = extractNames(album.arr("artists"))
             val coverUrl = pickCoverFromSources(album.arr("images"))
-            val firstPage = album.obj("tracks") ?: apiGet("$apiBaseUrl/albums/$albumId/tracks?limit=50", token)
+            val firstPage = album.obj("tracks")
+                ?: album.obj("items")
+                ?: apiGet("$apiBaseUrl/albums/$albumId/tracks?limit=50", token)
             val rawItems = collectPages(firstPage, token)
             val total = album["total_tracks"]?.jsonPrimitive?.intOrNull ?: rawItems.size.coerceAtLeast(1)
 
@@ -246,15 +248,23 @@ class SpotifyMetadataClient(
             return fetchPlaylistFromEmbed(playlistId, fallbackPlaylist = null)
         }
 
-        val playlist = apiGet("$apiBaseUrl/playlists/$playlistId", token)
+        val playlist = try {
+            apiGet("$apiBaseUrl/playlists/$playlistId", token)
+        } catch (ex: ApiStatusException) {
+            if (ex.statusCode == 401 || ex.statusCode == 403 || ex.statusCode == 404) {
+                return fetchPlaylistFromEmbed(playlistId, fallbackPlaylist = null)
+            }
+            throw ex
+        }
         val owner = playlist.obj("owner")?.str("display_name") ?: "Spotify"
         val coverUrl = pickCoverFromSources(playlist.arr("images"))
 
-        val tracksPage = playlist.obj("tracks") ?: run {
+        // Spotify 2026 Web API renamed playlist 'tracks' -> 'items' and entry 'track' -> 'item'.
+        val tracksPage = playlist.obj("items") ?: playlist.obj("tracks") ?: run {
             try {
                 apiGet("$apiBaseUrl/playlists/$playlistId/items?limit=100", token)
             } catch (ex: ApiStatusException) {
-                if (ex.statusCode == 401 || ex.statusCode == 403) {
+                if (ex.statusCode == 401 || ex.statusCode == 403 || ex.statusCode == 404) {
                     return fetchPlaylistFromEmbed(playlistId, fallbackPlaylist = playlist)
                 }
                 throw ex
@@ -263,7 +273,7 @@ class SpotifyMetadataClient(
 
         val rawEntries = collectPages(tracksPage, token)
         val validRawTracks = rawEntries.mapNotNull { entry ->
-            val trackObj = entry.obj("track") ?: return@mapNotNull null
+            val trackObj = entry.obj("item") ?: entry.obj("track") ?: return@mapNotNull null
             val name = trackObj.str("name") ?: return@mapNotNull null
             val type = trackObj.str("type") ?: "track"
             if (name.isBlank() || type != "track") null else trackObj
@@ -272,6 +282,14 @@ class SpotifyMetadataClient(
         val total = validRawTracks.size
         val tracks = validRawTracks.mapIndexedNotNull { idx, rawTrack ->
             normalizeApiTrack(rawTrack, playlistIndex = idx + 1, playlistTotal = total)
+        }
+        if (tracks.isEmpty()) {
+            val embedFallback = runCatching {
+                fetchPlaylistFromEmbed(playlistId, fallbackPlaylist = playlist)
+            }.getOrNull()
+            if (embedFallback != null && embedFallback.tracks.isNotEmpty()) {
+                return embedFallback
+            }
         }
         return CollectionMetadata(
             kind = ResourceKind.PLAYLIST,
@@ -402,8 +420,11 @@ class SpotifyMetadataClient(
             val end = html.indexOf("</script>", start)
             if (end < 0) throw SpotifyFetchException("Format JSON halaman embed Spotify tidak valid.")
             val root = json.parseToJsonElement(html.substring(start, end)).jsonObject
-            return root.obj("props")
-                ?.obj("pageProps")
+            val pageProps = root.obj("props")?.obj("pageProps")
+            if (pageProps?.get("status")?.jsonPrimitive?.intOrNull == 404) {
+                throw SpotifyFetchException("Playlist atau lagu tidak ditemukan / bersifat privat (404).")
+            }
+            return pageProps
                 ?.obj("state")
                 ?.obj("data")
                 ?.obj("entity")

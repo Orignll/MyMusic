@@ -168,7 +168,13 @@ def _extract_embed_state(html: str) -> dict[str, Any]:
     if end < 0:
         raise SpotifyFetchError("Format JSON halaman embed Spotify tidak valid.")
     data = json.loads(html[start:end])
-    return data["props"]["pageProps"]["state"]
+    page_props = (data.get("props") or {}).get("pageProps") or {}
+    state = page_props.get("state")
+    if not isinstance(state, dict):
+        if page_props.get("status") == 404:
+            raise SpotifyFetchError("Playlist atau item tidak ditemukan / bersifat privat (404).")
+        raise SpotifyFetchError("Playlist tidak tersedia atau bersifat privat.")
+    return state
 
 
 class SpotifyMetadataClient:
@@ -234,7 +240,14 @@ class SpotifyMetadataClient:
         album = self._sp.album(album_id)
         album_artists = _extract_names(album.get("artists"))
         cover_url = _pick_cover_url(album.get("images"))
-        raw_items = self._collect_pages(album.get("tracks") or self._sp.album_tracks(album_id, limit=50))
+        album_tracks_page = (
+            album.get("tracks")
+            if isinstance(album.get("tracks"), dict)
+            else album.get("items")
+            if isinstance(album.get("items"), dict)
+            else self._sp.album_tracks(album_id, limit=50)
+        )
+        raw_items = self._collect_pages(album_tracks_page)
         total = int(album.get("total_tracks") or len(raw_items) or 1)
 
         tracks: list[TrackMetadata] = []
@@ -258,18 +271,31 @@ class SpotifyMetadataClient:
         )
 
     def _fetch_playlist(self, playlist_id: str) -> CollectionMetadata:
-        playlist = self._sp.playlist(playlist_id)
+        try:
+            playlist = self._sp.playlist(playlist_id)
+        except SpotifyException as exc:
+            if getattr(exc, "http_status", None) in (401, 403, 404):
+                # Spotify Web API Client Credentials / Dev Mode restricts certain public
+                # & Spotify-curated playlists with 403/404; fall back to public Embed data.
+                return self._fetch_playlist_from_embed(playlist_id, fallback_playlist=None)
+            raise
+
         owner = (playlist.get("owner") or {}).get("display_name") or "Spotify"
         cover_url = _pick_cover_url(playlist.get("images"))
 
-        tracks_page = playlist.get("tracks")
-        if not isinstance(tracks_page, dict):
+        # Spotify 2026 Web API renamed playlist 'tracks' -> 'items' (and 'track' -> 'item').
+        tracks_page = (
+            playlist.get("items")
+            if isinstance(playlist.get("items"), dict)
+            else playlist.get("tracks")
+            if isinstance(playlist.get("tracks"), dict)
+            else None
+        )
+        if tracks_page is None:
             try:
                 tracks_page = self._sp.playlist_items(playlist_id, limit=100)
             except SpotifyException as exc:
-                if getattr(exc, "http_status", None) in (401, 403):
-                    # Spotify's 2026 Client Credentials flow restricts /playlists/{id}/items;
-                    # fall back seamlessly to the public Spotify embed payload.
+                if getattr(exc, "http_status", None) in (401, 403, 404):
                     return self._fetch_playlist_from_embed(playlist_id, fallback_playlist=playlist)
                 raise
 
@@ -278,7 +304,7 @@ class SpotifyMetadataClient:
         for entry in raw_entries:
             if not isinstance(entry, dict):
                 continue
-            track_obj = entry.get("track")
+            track_obj = entry.get("item") if isinstance(entry.get("item"), dict) else entry.get("track")
             if isinstance(track_obj, dict) and track_obj.get("name"):
                 if track_obj.get("type", "track") == "track":
                     valid_raw_tracks.append(track_obj)
@@ -293,6 +319,14 @@ class SpotifyMetadataClient:
             )
             if track is not None:
                 tracks.append(track)
+
+        if not tracks:
+            try:
+                embed_col = self._fetch_playlist_from_embed(playlist_id, fallback_playlist=playlist)
+                if embed_col.tracks:
+                    return embed_col
+            except SpotifyFetchError:
+                pass
 
         return CollectionMetadata(
             kind="playlist",

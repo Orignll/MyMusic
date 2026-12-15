@@ -240,9 +240,103 @@ def test_fetch_playlist_with_pagination_and_filters() -> None:
 def test_spotify_404_raises_fetch_error() -> None:
     fake = FakeSpotipy()
     fake.error = SpotifyException(http_status=404, code=-1, msg="Not found")
-    client = SpotifyMetadataClient(sp_client=fake)
+    client = SpotifyMetadataClient(
+        sp_client=fake,
+        http_get=lambda _url, _hdr: (404, ""),
+    )
     with pytest.raises(SpotifyFetchError, match="404"):
         client.fetch("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+
+
+def test_playlist_supports_2026_items_and_item_schema() -> None:
+    class _Schema2026Spotipy(FakeSpotipy):
+        def playlist(self, playlist_id: str) -> dict:
+            return {
+                "id": playlist_id,
+                "name": "Man I Trust Playlist",
+                "owner": {"display_name": "Orignll"},
+                "images": [{"url": "https://img/pl.jpg", "width": 640, "height": 640}],
+                "items": {
+                    "items": [
+                        {"item": None},
+                        {
+                            "item": {
+                                "id": "t2026",
+                                "type": "track",
+                                "name": "Show Me How",
+                                "artists": [{"name": "Men I Trust"}],
+                                "duration_ms": 215000,
+                                "album": {
+                                    "name": "Oncle Jazz",
+                                    "release_date": "2019",
+                                    "images": [{"url": "https://img/oncle.jpg", "width": 640, "height": 640}],
+                                },
+                            }
+                        },
+                    ],
+                    "next": None,
+                },
+            }
+
+    client = SpotifyMetadataClient(sp_client=_Schema2026Spotipy())
+    col = client.fetch("https://open.spotify.com/playlist/7EXNXlsq3sK3fAr66mLcx3")
+    assert col.name == "Man I Trust Playlist"
+    assert len(col.tracks) == 1
+    assert col.tracks[0].title == "Show Me How"
+    assert col.tracks[0].artists == ["Men I Trust"]
+    assert col.tracks[0].album == "Oncle Jazz"
+
+
+def test_playlist_404_on_api_falls_back_to_embed_and_handles_embed_404_json() -> None:
+    import json
+
+    class _Restricted404PlaylistSpotipy(FakeSpotipy):
+        def playlist(self, playlist_id: str) -> dict:
+            raise SpotifyException(http_status=404, code=-1, msg="Resource not found")
+
+    embed_payload = {
+        "props": {
+            "pageProps": {
+                "state": {
+                    "data": {
+                        "entity": {
+                            "name": "Today's Top Hits",
+                            "subtitle": "Spotify",
+                            "coverArt": {"sources": [{"url": "https://img/tth.jpg", "width": 640, "height": 640}]},
+                            "trackList": [
+                                {
+                                    "uri": "spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+                                    "title": "Public Song",
+                                    "subtitle": "Pop Artist",
+                                    "duration": 180000,
+                                    "entityType": "track",
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        }
+    }
+    html = f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(embed_payload)}</script></html>'
+
+    client = SpotifyMetadataClient(
+        sp_client=_Restricted404PlaylistSpotipy(),
+        http_get=lambda _url, _hdr: (200, html),
+    )
+    col = client.fetch("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+    assert col.name == "Today's Top Hits"
+    assert len(col.tracks) == 1
+    assert col.tracks[0].title == "Public Song"
+
+    # Truly private / non-existent embed returns HTTP 200 with pageProps.status = 404 and no state
+    private_html = '<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"status":404}}}</script></html>'
+    client_private = SpotifyMetadataClient(
+        sp_client=_Restricted404PlaylistSpotipy(),
+        http_get=lambda _url, _hdr: (200, private_html),
+    )
+    with pytest.raises(SpotifyFetchError, match="404"):
+        client_private.fetch("https://open.spotify.com/playlist/0000000000000000000000")
 
 
 def test_playlist_falls_back_to_embed_when_api_omits_tracks_and_401() -> None:
