@@ -40,9 +40,92 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from PyQt6.QtCore import QSize
+from PyQt6.QtGui import QIcon
 
 from mymusic.config import AppConfig
+from mymusic.gui.icons import close_icon, download_icon
 from mymusic.models import CollectionMetadata
+
+
+class HoverIconButton(QPushButton):
+    """PushButton that swaps its crisp vector icon seamlessly on hover."""
+
+    def __init__(
+        self,
+        text: str,
+        normal_icon: QIcon,
+        hover_icon: QIcon | None = None,
+        *,
+        icon_size: int = 14,
+    ) -> None:
+        super().__init__(text)
+        self._normal_icon = normal_icon
+        self._hover_icon = hover_icon or normal_icon
+        self.setIcon(normal_icon)
+        self.setIconSize(QSize(icon_size, icon_size))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def enterEvent(self, event) -> None:  # type: ignore[override]
+        if self.isEnabled():
+            self.setIcon(self._hover_icon)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        self.setIcon(self._normal_icon)
+        super().leaveEvent(event)
+
+
+class ModernCheckBox(QCheckBox):
+    """Custom-painted rounded dark checkbox with antialiased vector checkmark."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(20, 20)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hovered = False
+
+    def enterEvent(self, event) -> None:  # type: ignore[override]
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0)
+
+        if self.isChecked():
+            fill = QColor("#1ED760" if self._hovered else "#1DB954")
+            painter.setBrush(fill)
+            painter.setPen(QPen(fill, 1.5))
+            painter.drawRoundedRect(rect, 5, 5)
+
+            check_pen = QPen(
+                QColor("#06130A"),
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+            painter.setPen(check_pen)
+            cx, cy = self.width() / 2.0, self.height() / 2.0
+            check = QPainterPath()
+            check.moveTo(cx - 4.0, cy + 0.2)
+            check.lineTo(cx - 1.1, cy + 3.2)
+            check.lineTo(cx + 4.4, cy - 2.9)
+            painter.drawPath(check)
+        else:
+            painter.setBrush(QColor("#1E2432" if self._hovered else "#151923"))
+            border_col = QColor(30, 215, 96, 175) if self._hovered else QColor(255, 255, 255, 76)
+            painter.setPen(QPen(border_col, 1.5))
+            painter.drawRoundedRect(rect, 5, 5)
+        painter.end()
 
 
 def extract_dominant_color(image_bytes: bytes | None) -> QColor:
@@ -209,6 +292,9 @@ class CollectionPreviewCard(QFrame):
 
         self.btn_card_action = QPushButton("Download")
         self.btn_card_action.setObjectName("CardActionPill")
+        self.btn_card_action.setIcon(download_icon("#090A0C", 15))
+        self.btn_card_action.setIconSize(QSize(15, 15))
+        self.btn_card_action.setFixedHeight(38)
         self.btn_card_action.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_card_action.clicked.connect(self.download_clicked.emit)
         self.btn_card_action.setVisible(False)
@@ -377,22 +463,35 @@ class SelectionActionBar(QFrame):
         layout.setSpacing(8)
 
         self.count_label = QLabel("0 selected")
-        self.count_label.setObjectName("SectionTitle")
+        self.count_label.setObjectName("SelectionBadge")
 
         self.btn_all = QPushButton("All")
+        self.btn_all.setObjectName("GhostButton")
+        self.btn_all.setFixedHeight(30)
         self.btn_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_all.clicked.connect(self.select_all_clicked.emit)
 
         self.btn_none = QPushButton("None")
+        self.btn_none.setObjectName("GhostButton")
+        self.btn_none.setFixedHeight(30)
         self.btn_none.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_none.clicked.connect(self.clear_clicked.emit)
 
-        self.btn_cancel = QPushButton("Cancel")
-        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel = HoverIconButton(
+            "Cancel",
+            close_icon("#A1A1AA", 12),
+            close_icon("#FFFFFF", 12),
+            icon_size=12,
+        )
+        self.btn_cancel.setObjectName("GhostButton")
+        self.btn_cancel.setFixedHeight(30)
         self.btn_cancel.clicked.connect(self.cancel_clicked.emit)
 
         self.btn_download_selected = QPushButton("Download Selected")
-        self.btn_download_selected.setObjectName("PrimaryButton")
+        self.btn_download_selected.setObjectName("PrimaryPillButton")
+        self.btn_download_selected.setIcon(download_icon("#06130A", 14))
+        self.btn_download_selected.setIconSize(QSize(14, 14))
+        self.btn_download_selected.setFixedHeight(32)
         self.btn_download_selected.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download_selected.clicked.connect(self.download_selected_clicked.emit)
 
@@ -475,7 +574,7 @@ class TrackTable(QTableWidget):
         self.setColumnHidden(self.COL_SELECT, True)
         self.setColumnWidth(self.COL_NUM, 44)
         self.setColumnWidth(self.COL_DURATION, 94)
-        self.setColumnWidth(self.COL_STATUS, 156)
+        self.setColumnWidth(self.COL_STATUS, 152)
 
         self._selection_mode = False
         self._checkboxes: dict[int, QCheckBox] = {}
@@ -517,8 +616,7 @@ class TrackTable(QTableWidget):
         lay = QHBoxLayout(container)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cb = QCheckBox()
-        cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        cb = ModernCheckBox()
         cb.toggled.connect(lambda _checked: self.selection_count_changed.emit(len(self.selected_indices())))
         lay.addWidget(cb)
         self._checkbox_containers[row] = container

@@ -9,7 +9,7 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import QSize, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
@@ -47,8 +47,16 @@ from mymusic.config import (
     load_spotify_credentials,
     save_config,
 )
+from mymusic.gui.icons import (
+    download_icon,
+    folder_icon,
+    logs_icon,
+    preview_icon,
+    retry_icon,
+    stop_icon,
+)
 from mymusic.gui.styles import build_stylesheet
-from mymusic.gui.widgets import CollectionPreviewCard, SelectionActionBar, TrackTable
+from mymusic.gui.widgets import CollectionPreviewCard, HoverIconButton, SelectionActionBar, TrackTable
 from mymusic.gui.worker import DownloadWorker, PreviewWorker
 from mymusic.models import CollectionMetadata, TrackMetadata
 from mymusic.naming import build_track_filename
@@ -279,26 +287,45 @@ class MainWindow(QMainWindow):
         entry_row = QHBoxLayout()
         entry_row.setSpacing(8)
         self.url_input = QLineEdit()
+        self.url_input.setFixedHeight(38)
         self.url_input.setPlaceholderText("https://open.spotify.com/playlist/... or spotify:track:...")
         self.url_input.returnPressed.connect(self._on_enter_pressed)
 
-        self.btn_preview = QPushButton("Preview")
-        self.btn_preview.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_preview = HoverIconButton(
+            "Preview",
+            preview_icon("#E4E4E7", 14),
+            preview_icon("#FFFFFF", 14),
+            icon_size=14,
+        )
+        self.btn_preview.setObjectName("SecondaryButton")
+        self.btn_preview.setFixedHeight(38)
         self.btn_preview.clicked.connect(self.preview_from_input)
 
         self.btn_download = QPushButton("Download")
         self.btn_download.setObjectName("PrimaryButton")
+        self.btn_download.setIcon(download_icon("#06130A", 15))
+        self.btn_download.setIconSize(QSize(15, 15))
+        self.btn_download.setFixedHeight(38)
         self.btn_download.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download.clicked.connect(self.enqueue_from_input)
 
         self.btn_stop = QPushButton("Stop")
         self.btn_stop.setObjectName("DangerButton")
+        self.btn_stop.setIcon(stop_icon("#F87171", 12))
+        self.btn_stop.setIconSize(QSize(12, 12))
+        self.btn_stop.setFixedHeight(38)
         self.btn_stop.setEnabled(False)
         self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_stop.clicked.connect(self.stop_downloads)
 
-        self.btn_open_folder = QPushButton("Open Folder")
-        self.btn_open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_folder = HoverIconButton(
+            "Open Folder",
+            folder_icon("#D4D4D8", 14),
+            folder_icon("#FFFFFF", 14),
+            icon_size=14,
+        )
+        self.btn_open_folder.setObjectName("SecondaryButton")
+        self.btn_open_folder.setFixedHeight(38)
         self.btn_open_folder.clicked.connect(self.open_output_folder)
 
         entry_row.addWidget(self.url_input, stretch=1)
@@ -352,9 +379,15 @@ class MainWindow(QMainWindow):
         footer_row = QHBoxLayout()
         self.footer_status_label = QLabel("Idle · Hold a track to multi-select, or click Download per song")
         self.footer_status_label.setObjectName("Muted")
-        self.btn_toggle_log = QPushButton("Show Log")
+        self.btn_toggle_log = HoverIconButton(
+            "Show Log",
+            logs_icon("#D4D4D8", 13),
+            logs_icon("#FFFFFF", 13),
+            icon_size=13,
+        )
+        self.btn_toggle_log.setObjectName("SecondaryButton")
+        self.btn_toggle_log.setFixedHeight(30)
         self.btn_toggle_log.setCheckable(True)
-        self.btn_toggle_log.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle_log.toggled.connect(self._toggle_log_drawer)
         footer_row.addWidget(self.footer_status_label, stretch=1)
         footer_row.addWidget(self.btn_toggle_log)
@@ -1017,11 +1050,15 @@ class MainWindow(QMainWindow):
             old_widget.deleteLater()
 
         if not self.track_table.is_selection_mode and status in ("ready", "failed", "cancelled"):
-            btn_text = "↻ Retry" if status in ("failed", "cancelled") else "↓ Download"
-            btn = QPushButton(btn_text)
-            btn.setObjectName("RowRetryBtn" if status in ("failed", "cancelled") else "RowActionBtn")
-            btn.setFixedSize(120, 26)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            is_retry = status in ("failed", "cancelled")
+            btn = HoverIconButton(
+                "Retry" if is_retry else "Download",
+                retry_icon("#F87171", 13) if is_retry else download_icon("#4ADE80", 13),
+                retry_icon("#FFFFFF", 13) if is_retry else download_icon("#06130A", 13),
+                icon_size=13,
+            )
+            btn.setObjectName("RowRetryBtn" if is_retry else "RowActionBtn")
+            btn.setFixedSize(118, 28)
             if error:
                 btn.setToolTip(error)
             btn.clicked.connect(lambda _checked=False, r=row: self.download_single_track(r))
