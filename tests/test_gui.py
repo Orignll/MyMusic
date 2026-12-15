@@ -189,6 +189,9 @@ def test_preview_then_single_and_hold_select_downloads(qapp, tmp_path: Path) -> 
     assert win.track_table.item(0, TrackTable.COL_TITLE).text() == "Alpha"
     assert win.track_table.item(1, TrackTable.COL_STATUS).text() == "Ready"
     assert win.track_table.is_selection_mode is False
+    assert win.track_table.isColumnHidden(TrackTable.COL_SELECT) is True
+    assert win.track_table.cellWidget(0, TrackTable.COL_SELECT).isHidden() is True
+    assert win.track_table.cellWidget(1, TrackTable.COL_STATUS) is not None
 
     # 1. Single-track download button on row 1 (Beta)
     win.download_single_track(1)
@@ -197,15 +200,19 @@ def test_preview_then_single_and_hold_select_downloads(qapp, tmp_path: Path) -> 
     assert stub_client.fetch_calls == 1
     assert win.track_table.item(0, TrackTable.COL_STATUS).text() == "Ready"
     assert win.track_table.item(1, TrackTable.COL_STATUS).text() == "Done"
+    assert win.track_table.cellWidget(1, TrackTable.COL_STATUS) is None
     assert win.track_table.item(2, TrackTable.COL_STATUS).text() == "Ready"
     assert (tmp_path / "out" / "Just Ado" / "02. Beta - Artist Two.mp3").exists()
     assert not (tmp_path / "out" / "Just Ado" / "01. Alpha - Artist One.mp3").exists()
 
-    # 2. Hold-to-select simulation: enter selection mode and select rows 0 and 2
+    # 2. Hold-to-select simulation: enter selection mode reveals checkboxes and hides row buttons
     win.track_table.enter_selection_mode(0)
     win.track_table.toggle_row(2)
     qapp.processEvents()
     assert win.track_table.is_selection_mode is True
+    assert win.track_table.isColumnHidden(TrackTable.COL_SELECT) is False
+    assert win.track_table.cellWidget(0, TrackTable.COL_SELECT).isHidden() is False
+    assert win.track_table.cellWidget(0, TrackTable.COL_STATUS) is None
     assert win.track_table.selected_indices() == [0, 2]
     assert "2 tracks selected" in win.selection_bar.count_label.text()
 

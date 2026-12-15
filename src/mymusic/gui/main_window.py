@@ -1009,10 +1009,18 @@ class MainWindow(QMainWindow):
     def _apply_row_status(self, row: int, status: str, error: str = "") -> None:
         if row >= self.track_table.rowCount():
             return
+        old_widget = self.track_table.cellWidget(row, TrackTable.COL_STATUS)
+        if old_widget is not None:
+            old_widget.hide()
+            self.track_table.removeCellWidget(row, TrackTable.COL_STATUS)
+            old_widget.setParent(None)
+            old_widget.deleteLater()
+
         if not self.track_table.is_selection_mode and status in ("ready", "failed", "cancelled"):
-            btn_text = "↻ Retry" if status == "failed" else "↓ Download"
+            btn_text = "↻ Retry" if status in ("failed", "cancelled") else "↓ Download"
             btn = QPushButton(btn_text)
-            btn.setObjectName("RowRetryBtn" if status == "failed" else "RowActionBtn")
+            btn.setObjectName("RowRetryBtn" if status in ("failed", "cancelled") else "RowActionBtn")
+            btn.setFixedSize(120, 26)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             if error:
                 btn.setToolTip(error)
@@ -1021,12 +1029,12 @@ class MainWindow(QMainWindow):
             holder = QWidget()
             holder.setStyleSheet("background: transparent;")
             lay = QHBoxLayout(holder)
-            lay.setContentsMargins(10, 4, 10, 4)
+            lay.setContentsMargins(8, 4, 8, 4)
+            lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lay.addWidget(btn)
             self.track_table.setItem(row, TrackTable.COL_STATUS, self._make_status_item(status, error))
             self.track_table.setCellWidget(row, TrackTable.COL_STATUS, holder)
         else:
-            self.track_table.removeCellWidget(row, TrackTable.COL_STATUS)
             self.track_table.setItem(row, TrackTable.COL_STATUS, self._make_status_item(status, error))
 
     def _refresh_all_row_actions(self) -> None:

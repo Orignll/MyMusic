@@ -259,11 +259,11 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QPushButton#RowActionBtn {{
-        background-color: rgba(29, 185, 84, 0.14);
+        background-color: #14261D;
         color: #4ADE80;
-        border: 1px solid rgba(29, 185, 84, 0.32);
-        border-radius: {px(12)}px;
-        padding: {px(3)}px {px(10)}px;
+        border: 1px solid rgba(29, 185, 84, 0.42);
+        border-radius: {px(13)}px;
+        padding: 0px {px(10)}px;
         font-size: {small_font}px;
         font-weight: 600;
     }}
@@ -275,17 +275,19 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QPushButton#RowRetryBtn {{
-        background-color: rgba(239, 68, 68, 0.14);
+        background-color: #2A161A;
         color: #F87171;
-        border: 1px solid rgba(239, 68, 68, 0.34);
-        border-radius: {px(12)}px;
-        padding: {px(3)}px {px(10)}px;
+        border: 1px solid rgba(239, 68, 68, 0.44);
+        border-radius: {px(13)}px;
+        padding: 0px {px(10)}px;
         font-size: {small_font}px;
         font-weight: 600;
     }}
 
     QPushButton#RowRetryBtn:hover {{
-        background-color: rgba(239, 68, 68, 0.28);
+        background-color: #EF4444;
+        color: #FFFFFF;
+        border-color: #EF4444;
     }}
 
     QFrame#SelectionBar {{

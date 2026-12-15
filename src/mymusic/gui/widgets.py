@@ -312,6 +312,15 @@ class StatusPillDelegate(QStyledItemDelegate):
     """Paint clean translucent rounded status pills inside the track table."""
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # type: ignore[override]
+        table = self.parent()
+        if isinstance(table, QTableWidget) and table.cellWidget(index.row(), index.column()) is not None:
+            # Row action button owns this cell; keep only the subtle bottom divider line.
+            painter.save()
+            painter.setPen(QPen(QColor(255, 255, 255, 10), 1))
+            painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
+            painter.restore()
+            return
+
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -446,15 +455,16 @@ class TrackTable(QTableWidget):
         self.setHorizontalHeaderLabels(["", "#", "Title", "Artist", "Duration", "Status"])
         self.verticalHeader().setVisible(False)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAlternatingRowColors(True)
         self.setShowGrid(False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.verticalHeader().setDefaultSectionSize(40)
+        self.verticalHeader().setDefaultSectionSize(44)
         self.setItemDelegateForColumn(self.COL_STATUS, StatusPillDelegate(self))
 
         header = self.horizontalHeader()
+        header.setMinimumSectionSize(0)
         header.setSectionResizeMode(self.COL_SELECT, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(self.COL_NUM, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(self.COL_TITLE, QHeaderView.ResizeMode.Stretch)
@@ -462,12 +472,14 @@ class TrackTable(QTableWidget):
         header.setSectionResizeMode(self.COL_DURATION, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(self.COL_STATUS, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(self.COL_SELECT, 0)
+        self.setColumnHidden(self.COL_SELECT, True)
         self.setColumnWidth(self.COL_NUM, 44)
-        self.setColumnWidth(self.COL_DURATION, 88)
-        self.setColumnWidth(self.COL_STATUS, 138)
+        self.setColumnWidth(self.COL_DURATION, 94)
+        self.setColumnWidth(self.COL_STATUS, 156)
 
         self._selection_mode = False
         self._checkboxes: dict[int, QCheckBox] = {}
+        self._checkbox_containers: dict[int, QWidget] = {}
         self._press_pos: QPoint | None = None
         self._press_row: int = -1
         self._hold_triggered = False
@@ -481,16 +493,21 @@ class TrackTable(QTableWidget):
         self._col_anim.setDuration(220)
         self._col_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._col_anim.valueChanged.connect(lambda val: self.setColumnWidth(self.COL_SELECT, int(val)))
+        self._col_anim.finished.connect(self._on_col_anim_finished)
 
     @property
     def is_selection_mode(self) -> bool:
         return self._selection_mode
 
     def reset_selection_state(self) -> None:
+        self._col_anim.stop()
         self._checkboxes.clear()
-        if self._selection_mode:
-            self._selection_mode = False
-            self._animate_select_column(0)
+        self._checkbox_containers.clear()
+        was_active = self._selection_mode
+        self._selection_mode = False
+        self.setColumnWidth(self.COL_SELECT, 0)
+        self.setColumnHidden(self.COL_SELECT, True)
+        if was_active:
             self.selection_mode_changed.emit(False)
         self.selection_count_changed.emit(0)
 
@@ -504,17 +521,35 @@ class TrackTable(QTableWidget):
         cb.setCursor(Qt.CursorShape.PointingHandCursor)
         cb.toggled.connect(lambda _checked: self.selection_count_changed.emit(len(self.selected_indices())))
         lay.addWidget(cb)
+        self._checkbox_containers[row] = container
         self._checkboxes[row] = cb
         self.setCellWidget(row, self.COL_SELECT, container)
+        # Apply visibility AFTER setCellWidget, because Qt marks cell widgets visible on insertion.
+        cb.setVisible(self._selection_mode)
+        container.setVisible(self._selection_mode)
 
     def enter_selection_mode(self, initial_row: int | None = None) -> None:
         if not self._selection_mode:
             self._selection_mode = True
-            self._animate_select_column(38)
+            self.setColumnHidden(self.COL_SELECT, False)
+            self.setColumnWidth(self.COL_SELECT, 0)
+            for container in self._checkbox_containers.values():
+                container.setVisible(True)
+            for cb in self._checkboxes.values():
+                cb.setVisible(True)
+            self._animate_select_column(40)
             self.selection_mode_changed.emit(True)
         if initial_row is not None and initial_row in self._checkboxes:
             self._checkboxes[initial_row].setChecked(True)
         self.selection_count_changed.emit(len(self.selected_indices()))
+
+    def _on_col_anim_finished(self) -> None:
+        if not self._selection_mode:
+            self.setColumnHidden(self.COL_SELECT, True)
+            for container in self._checkbox_containers.values():
+                container.setVisible(False)
+            for cb in self._checkboxes.values():
+                cb.setVisible(False)
 
     def exit_selection_mode(self) -> None:
         for cb in self._checkboxes.values():
