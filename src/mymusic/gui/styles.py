@@ -185,18 +185,18 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QPushButton {{
-        background-color: rgba(255, 255, 255, 0.05);
+        background-color: rgba(255, 255, 255, 0.055);
         color: #E4E4E7;
         border: 1px solid rgba(255, 255, 255, 0.10);
-        border-radius: {px(10)}px;
-        padding: {px(7)}px {px(14)}px;
+        border-radius: {px(8)}px;
+        padding: {px(6)}px {px(13)}px;
         font-weight: 600;
     }}
 
     QPushButton:hover {{
         background-color: rgba(255, 255, 255, 0.11);
         color: #FFFFFF;
-        border-color: rgba(255, 255, 255, 0.18);
+        border-color: rgba(255, 255, 255, 0.19);
     }}
 
     QPushButton:pressed {{
@@ -212,9 +212,9 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     QPushButton#SecondaryButton {{
         background-color: rgba(255, 255, 255, 0.055);
         color: #E4E4E7;
-        border: 1px solid rgba(255, 255, 255, 0.11);
-        border-radius: {px(10)}px;
-        padding: {px(6)}px {px(14)}px;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        border-radius: {px(8)}px;
+        padding: {px(5)}px {px(13)}px;
         font-weight: 600;
     }}
 
@@ -242,15 +242,14 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     QPushButton#PrimaryButton {{
         background-color: #1DB954;
         color: #06130A;
-        border: 1px solid rgba(30, 215, 96, 0.45);
-        border-radius: {px(10)}px;
-        padding: {px(7)}px {px(16)}px;
+        border: none;
+        border-radius: {px(8)}px;
+        padding: {px(6)}px {px(15)}px;
         font-weight: 700;
     }}
 
     QPushButton#PrimaryButton:hover {{
         background-color: #1ED760;
-        border-color: #4ADE80;
     }}
 
     QPushButton#PrimaryButton:pressed {{
@@ -260,15 +259,14 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     QPushButton#PrimaryButton:disabled {{
         background-color: #153320;
         color: #4A7258;
-        border-color: transparent;
     }}
 
     QPushButton#PrimaryPillButton {{
         background-color: #1DB954;
         color: #06130A;
         border: none;
-        border-radius: {px(16)}px;
-        padding: 0px {px(16)}px;
+        border-radius: {px(8)}px;
+        padding: 0px {px(14)}px;
         font-size: {px(12)}px;
         font-weight: 700;
     }}
@@ -286,8 +284,8 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         background-color: #FFFFFF;
         color: #090A0C;
         border: none;
-        border-radius: {px(19)}px;
-        padding: 0px {px(20)}px;
+        border-radius: {px(17)}px;
+        padding: 0px {px(17)}px;
         font-weight: 700;
     }}
 
@@ -299,9 +297,9 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     QPushButton#DangerButton {{
         background-color: rgba(239, 68, 68, 0.13);
         color: #F87171;
-        border: 1px solid rgba(239, 68, 68, 0.30);
-        border-radius: {px(10)}px;
-        padding: {px(7)}px {px(14)}px;
+        border: 1px solid rgba(239, 68, 68, 0.28);
+        border-radius: {px(8)}px;
+        padding: {px(6)}px {px(13)}px;
     }}
 
     QPushButton#DangerButton:hover {{
@@ -315,49 +313,17 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         border-color: rgba(255, 255, 255, 0.04);
     }}
 
-    QPushButton#RowActionBtn {{
-        background-color: #12241B;
-        color: #4ADE80;
-        border: 1px solid rgba(34, 197, 94, 0.36);
-        border-radius: {px(14)}px;
-        padding: 0px {px(12)}px;
-        font-size: {small_font}px;
-        font-weight: 600;
-    }}
-
-    QPushButton#RowActionBtn:hover {{
-        background-color: #1ED760;
-        color: #06130A;
-        border-color: #1ED760;
-    }}
-
-    QPushButton#RowRetryBtn {{
-        background-color: #291418;
-        color: #F87171;
-        border: 1px solid rgba(248, 113, 113, 0.38);
-        border-radius: {px(14)}px;
-        padding: 0px {px(12)}px;
-        font-size: {small_font}px;
-        font-weight: 600;
-    }}
-
-    QPushButton#RowRetryBtn:hover {{
-        background-color: #EF4444;
-        color: #FFFFFF;
-        border-color: #EF4444;
-    }}
-
     QFrame#SelectionBar {{
         background-color: #112018;
         border: 1px solid rgba(29, 185, 84, 0.34);
-        border-radius: {px(11)}px;
+        border-radius: {px(9)}px;
     }}
 
     QLabel#SelectionBadge {{
         background-color: rgba(29, 185, 84, 0.18);
         color: #4ADE80;
         border: 1px solid rgba(29, 185, 84, 0.32);
-        border-radius: {px(11)}px;
+        border-radius: {px(8)}px;
         padding: {px(3)}px {px(10)}px;
         font-size: {px(12)}px;
         font-weight: 700;

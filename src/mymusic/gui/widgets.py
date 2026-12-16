@@ -44,7 +44,7 @@ from PyQt6.QtCore import QSize
 from PyQt6.QtGui import QIcon
 
 from mymusic.config import AppConfig
-from mymusic.gui.icons import close_icon, download_icon
+from mymusic.gui.icons import close_icon, download_icon, draw_download_glyph, draw_retry_glyph
 from mymusic.models import CollectionMetadata
 
 
@@ -74,6 +74,108 @@ class HoverIconButton(QPushButton):
     def leaveEvent(self, event) -> None:  # type: ignore[override]
         self.setIcon(self._normal_icon)
         super().leaveEvent(event)
+
+
+class RowActionButton(QPushButton):
+    """Compact custom-painted HD rounded button for table rows (zero QSS/DPR clipping)."""
+
+    def __init__(self, text: str, *, is_retry: bool = False) -> None:
+        super().__init__(text)
+        self._is_retry = is_retry
+        self._hovered = False
+        self.setFlat(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        f = QFont(self.font())
+        f.setPointSizeF(8.75)
+        f.setWeight(QFont.Weight.DemiBold)
+        self.setFont(f)
+        text_w = self.fontMetrics().horizontalAdvance(text)
+        # Compact proportions aligned with header action buttons (fits comfortably inside item padding).
+        btn_w = max(92, min(126, round(12 + 5 + text_w + 22)))
+        self.setFixedSize(btn_w, 25)
+
+    def enterEvent(self, event) -> None:  # type: ignore[override]
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # type: ignore[override]
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        pressed = self.isDown()
+        if self._is_retry:
+            if pressed:
+                bg = QColor("#DC2626")
+                border = QColor("#DC2626")
+                fg = QColor("#FFFFFF")
+            elif self._hovered:
+                bg = QColor("#EF4444")
+                border = QColor("#F87171")
+                fg = QColor("#FFFFFF")
+            else:
+                bg = QColor(239, 68, 68, 28)
+                border = QColor(248, 113, 113, 92)
+                fg = QColor("#F87171")
+        else:
+            if pressed:
+                bg = QColor("#17A348")
+                border = QColor("#17A348")
+                fg = QColor("#06130A")
+            elif self._hovered:
+                bg = QColor("#1DB954")
+                border = QColor("#1ED760")
+                fg = QColor("#06130A")
+            else:
+                bg = QColor(29, 185, 84, 28)
+                border = QColor(74, 222, 128, 86)
+                fg = QColor("#4ADE80")
+
+        rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+        painter.setBrush(bg)
+        painter.setPen(QPen(border, 1.0))
+        painter.drawRoundedRect(rect, 7.0, 7.0)
+
+        font = QFont(self.font())
+        font.setPointSizeF(8.75)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+
+        fm = painter.fontMetrics()
+        label = self.text()
+        text_w = fm.horizontalAdvance(label)
+        icon_s = 12.0
+        gap = 5.0
+        content_w = icon_s + gap + text_w
+        start_x = (self.width() - content_w) * 0.5
+        cy = self.height() * 0.5
+
+        glyph_pen = QPen(
+            fg,
+            1.5,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        painter.setPen(glyph_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        glyph_rect = QRectF(start_x, cy - icon_s * 0.5, icon_s, icon_s)
+        if self._is_retry:
+            draw_retry_glyph(painter, glyph_rect)
+        else:
+            draw_download_glyph(painter, glyph_rect)
+
+        painter.setPen(fg)
+        text_rect = QRectF(start_x + icon_s + gap, 0.0, text_w + 2.0, float(self.height()))
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+        painter.end()
 
 
 class ModernCheckBox(QCheckBox):
@@ -292,9 +394,9 @@ class CollectionPreviewCard(QFrame):
 
         self.btn_card_action = QPushButton("Download")
         self.btn_card_action.setObjectName("CardActionPill")
-        self.btn_card_action.setIcon(download_icon("#090A0C", 15))
-        self.btn_card_action.setIconSize(QSize(15, 15))
-        self.btn_card_action.setFixedHeight(38)
+        self.btn_card_action.setIcon(download_icon("#090A0C"))
+        self.btn_card_action.setIconSize(QSize(14, 14))
+        self.btn_card_action.setFixedHeight(34)
         self.btn_card_action.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_card_action.clicked.connect(self.download_clicked.emit)
         self.btn_card_action.setVisible(False)
@@ -417,7 +519,7 @@ class StatusPillDelegate(QStyledItemDelegate):
         fg = index.data(Qt.ItemDataRole.ForegroundRole)
         color = fg.color() if hasattr(fg, "color") else QColor("#A1A1AA")
 
-        pill_w = min(option.rect.width() - 16, 102)
+        pill_w = min(option.rect.width() - 22, 94)
         pill_h = 24
         pill_rect = QRectF(
             option.rect.center().x() - pill_w / 2,
@@ -427,13 +529,13 @@ class StatusPillDelegate(QStyledItemDelegate):
         )
 
         bg = QColor(color)
-        bg.setAlpha(32)
+        bg.setAlpha(30)
         border = QColor(color)
         border.setAlpha(84)
 
         painter.setBrush(bg)
         painter.setPen(QPen(border, 1))
-        painter.drawRoundedRect(pill_rect, 12, 12)
+        painter.drawRoundedRect(pill_rect, 7, 7)
 
         font = QFont(option.font)
         font.setPointSizeF(max(8.5, font.pointSizeF() - 0.5))
@@ -479,8 +581,8 @@ class SelectionActionBar(QFrame):
 
         self.btn_cancel = HoverIconButton(
             "Cancel",
-            close_icon("#A1A1AA", 12),
-            close_icon("#FFFFFF", 12),
+            close_icon("#A1A1AA"),
+            close_icon("#FFFFFF"),
             icon_size=12,
         )
         self.btn_cancel.setObjectName("GhostButton")
@@ -489,9 +591,9 @@ class SelectionActionBar(QFrame):
 
         self.btn_download_selected = QPushButton("Download Selected")
         self.btn_download_selected.setObjectName("PrimaryPillButton")
-        self.btn_download_selected.setIcon(download_icon("#06130A", 14))
+        self.btn_download_selected.setIcon(download_icon("#06130A"))
         self.btn_download_selected.setIconSize(QSize(14, 14))
-        self.btn_download_selected.setFixedHeight(32)
+        self.btn_download_selected.setFixedHeight(30)
         self.btn_download_selected.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download_selected.clicked.connect(self.download_selected_clicked.emit)
 
@@ -559,7 +661,7 @@ class TrackTable(QTableWidget):
         self.setAlternatingRowColors(True)
         self.setShowGrid(False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.verticalHeader().setDefaultSectionSize(44)
+        self.verticalHeader().setDefaultSectionSize(42)
         self.setItemDelegateForColumn(self.COL_STATUS, StatusPillDelegate(self))
 
         header = self.horizontalHeader()
@@ -573,8 +675,8 @@ class TrackTable(QTableWidget):
         self.setColumnWidth(self.COL_SELECT, 0)
         self.setColumnHidden(self.COL_SELECT, True)
         self.setColumnWidth(self.COL_NUM, 44)
-        self.setColumnWidth(self.COL_DURATION, 94)
-        self.setColumnWidth(self.COL_STATUS, 152)
+        self.setColumnWidth(self.COL_DURATION, 96)
+        self.setColumnWidth(self.COL_STATUS, 154)
 
         self._selection_mode = False
         self._checkboxes: dict[int, QCheckBox] = {}
