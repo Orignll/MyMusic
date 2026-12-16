@@ -261,6 +261,26 @@ def build_stylesheet(scale_percent: int = 100) -> str:
         color: #4A7258;
     }}
 
+    QPushButton#BarButton {{
+        background-color: rgba(255, 255, 255, 0.055);
+        color: #E4E4E7;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        border-radius: {px(7)}px;
+        padding: 0px {px(11)}px;
+        font-size: {px(12)}px;
+        font-weight: 600;
+    }}
+
+    QPushButton#BarButton:hover {{
+        background-color: rgba(255, 255, 255, 0.11);
+        color: #FFFFFF;
+        border-color: rgba(255, 255, 255, 0.19);
+    }}
+
+    QPushButton#BarButton:pressed {{
+        background-color: rgba(255, 255, 255, 0.04);
+    }}
+
     QPushButton#PrimaryPillButton {{
         background-color: #1DB954;
         color: #06130A;
@@ -273,6 +293,10 @@ def build_stylesheet(scale_percent: int = 100) -> str:
 
     QPushButton#PrimaryPillButton:hover {{
         background-color: #1ED760;
+    }}
+
+    QPushButton#PrimaryPillButton:pressed {{
+        background-color: #17A348;
     }}
 
     QPushButton#PrimaryPillButton:disabled {{
@@ -314,19 +338,19 @@ def build_stylesheet(scale_percent: int = 100) -> str:
     }}
 
     QFrame#SelectionBar {{
-        background-color: #112018;
-        border: 1px solid rgba(29, 185, 84, 0.34);
-        border-radius: {px(9)}px;
+        background-color: #141720;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: {px(10)}px;
     }}
 
     QLabel#SelectionBadge {{
-        background-color: rgba(29, 185, 84, 0.18);
+        background-color: rgba(29, 185, 84, 0.14);
         color: #4ADE80;
-        border: 1px solid rgba(29, 185, 84, 0.32);
-        border-radius: {px(8)}px;
-        padding: {px(3)}px {px(10)}px;
+        border: 1px solid rgba(29, 185, 84, 0.30);
+        border-radius: {px(7)}px;
+        padding: 0px {px(10)}px;
         font-size: {px(12)}px;
-        font-weight: 700;
+        font-weight: 600;
     }}
 
     QProgressBar {{

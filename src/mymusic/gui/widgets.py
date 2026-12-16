@@ -561,39 +561,45 @@ class SelectionActionBar(QFrame):
         self.setVisible(False)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(6)
 
-        self.count_label = QLabel("0 selected")
+        self.count_label = QLabel("0 tracks selected")
         self.count_label.setObjectName("SelectionBadge")
+        self.count_label.setFixedHeight(28)
+        self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.btn_all = QPushButton("All")
-        self.btn_all.setObjectName("GhostButton")
-        self.btn_all.setFixedHeight(30)
+        self.btn_all = QPushButton("Select All")
+        self.btn_all.setObjectName("BarButton")
+        self.btn_all.setFixedHeight(28)
         self.btn_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_all.clicked.connect(self.select_all_clicked.emit)
 
-        self.btn_none = QPushButton("None")
-        self.btn_none.setObjectName("GhostButton")
-        self.btn_none.setFixedHeight(30)
+        self.btn_none = QPushButton("Clear")
+        self.btn_none.setObjectName("BarButton")
+        self.btn_none.setFixedHeight(28)
         self.btn_none.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_none.clicked.connect(self.clear_clicked.emit)
+
+        divider = QFrame()
+        divider.setFixedSize(1, 18)
+        divider.setStyleSheet("background-color: rgba(255, 255, 255, 0.10); border: none;")
 
         self.btn_cancel = HoverIconButton(
             "Cancel",
             close_icon("#A1A1AA"),
             close_icon("#FFFFFF"),
-            icon_size=12,
+            icon_size=11,
         )
-        self.btn_cancel.setObjectName("GhostButton")
-        self.btn_cancel.setFixedHeight(30)
+        self.btn_cancel.setObjectName("BarButton")
+        self.btn_cancel.setFixedHeight(28)
         self.btn_cancel.clicked.connect(self.cancel_clicked.emit)
 
-        self.btn_download_selected = QPushButton("Download Selected")
+        self.btn_download_selected = QPushButton("Download")
         self.btn_download_selected.setObjectName("PrimaryPillButton")
         self.btn_download_selected.setIcon(download_icon("#06130A"))
-        self.btn_download_selected.setIconSize(QSize(14, 14))
-        self.btn_download_selected.setFixedHeight(30)
+        self.btn_download_selected.setIconSize(QSize(13, 13))
+        self.btn_download_selected.setFixedHeight(28)
         self.btn_download_selected.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download_selected.clicked.connect(self.download_selected_clicked.emit)
 
@@ -601,6 +607,7 @@ class SelectionActionBar(QFrame):
         layout.addStretch(1)
         layout.addWidget(self.btn_all)
         layout.addWidget(self.btn_none)
+        layout.addWidget(divider)
         layout.addWidget(self.btn_cancel)
         layout.addWidget(self.btn_download_selected)
 
@@ -619,22 +626,27 @@ class SelectionActionBar(QFrame):
         self._anim.stop()
         if expanded:
             self.setVisible(True)
+            target_h = max(46, self.sizeHint().height())
             self._anim.setStartValue(self.maximumHeight())
-            self._anim.setEndValue(48)
+            self._anim.setEndValue(target_h)
         else:
-            self._anim.setStartValue(self.height() if self.isVisible() else self.maximumHeight())
+            current_h = self.height() if self.isVisible() else self.maximumHeight()
+            self.setMaximumHeight(current_h)
+            self._anim.setStartValue(current_h)
             self._anim.setEndValue(0)
         self._anim.start()
 
     def _on_anim_finished(self) -> None:
-        if not self._target_visible:
+        if self._target_visible:
+            self.setMaximumHeight(16777215)
+        else:
             self.setVisible(False)
 
     def update_count(self, count: int) -> None:
         self.count_label.setText(f"{count} track{'s' if count != 1 else ''} selected")
         self.btn_download_selected.setEnabled(count > 0)
         self.btn_download_selected.setText(
-            f"Download Selected ({count})" if count > 0 else "Download Selected"
+            f"Download ({count})" if count > 0 else "Download"
         )
 
 
